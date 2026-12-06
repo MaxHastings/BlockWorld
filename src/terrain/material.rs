@@ -65,6 +65,26 @@ impl Material {
             _ => ShadowPolicy::Opaque,
         }
     }
+
+    pub fn from(id: u32) -> Self {
+        match id {
+            0 => Self::GrassTop,
+            1 => Self::GrassSide,
+            2 => Self::Dirt,
+            3 => Self::Stone,
+            4 => Self::Andesite,
+            5 => Self::Snow,
+            6 => Self::SnowSide,
+            7 => Self::TallGrass,
+            8 => Self::Dandelion,
+            9 => Self::OxeyeDaisy,
+            10 => Self::Cornflower,
+            11 => Self::SpruceLog,
+            12 => Self::SpruceLogTop,
+            13 => Self::SpruceLeaves,
+            _ => Self::Stone,
+        }
+    }
 }
 
 // Layer order matches Material. Keep the supplied images intact: the GPU

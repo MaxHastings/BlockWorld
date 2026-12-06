@@ -91,14 +91,14 @@ fn shadow_map_visibility(relative: vec3<f32>, normal: vec3<f32>, cascade: i32) -
     let pixel = uv / scale.z - vec2<f32>(0.5);
     let base = floor(pixel);
     var visibility = 0.0;
-    // Separable radius-2 tent, evaluated at exact texel centers. Nearest
-    // comparison is deliberate: each tap has its own plane-corrected depth.
+    // Bilinear radius-1 tent. Each texel comparison has its own
+    // plane-corrected depth, while four taps replace the old sixteen-tap filter.
     // The weights vary continuously, including when base crosses a texel.
-    for (var y = -1; y <= 2; y = y + 1) {
-        for (var x = -1; x <= 2; x = x + 1) {
+    for (var y = 0; y <= 1; y = y + 1) {
+        for (var x = 0; x <= 1; x = x + 1) {
             let tap = base + vec2<f32>(f32(x), f32(y));
             let delta = tap - pixel;
-            let weight = max(vec2<f32>(0.0), vec2<f32>(scale.w) - abs(delta));
+            let weight = max(vec2<f32>(0.0), vec2<f32>(1.0) - abs(delta));
             let depth = ndc.z + dot(gradient, delta) * grazing_fade - bias;
             visibility += weight.x * weight.y * textureSampleCompareLevel(
                 shadow_maps, shadow_sampler, (tap + vec2<f32>(0.5)) * scale.z,
@@ -106,7 +106,7 @@ fn shadow_map_visibility(relative: vec3<f32>, normal: vec3<f32>, cascade: i32) -
             );
         }
     }
-    return mix(1.0, visibility / 16.0, grazing_fade);
+    return mix(1.0, visibility, grazing_fade);
 }
 
 fn sun_visibility(relative: vec3<f32>, normal: vec3<f32>) -> f32 {

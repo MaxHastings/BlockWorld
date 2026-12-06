@@ -1,14 +1,13 @@
 //! Shared, world-coordinate terrain decisions for meshing and vegetation.
 //! The halo lets every chunk compute the same slope at its borders.
 
-use super::{Shape, Terrain, CHUNK_SIZE};
+use super::{Shape, Terrain};
 
 // A wider slope describes the landform, while the nearby slope still controls
 // plants and shallow soil. Using only nearby heights made cliff cover flicker
 // between grass and rock from block to block.
 const HALO: i32 = 12;
 const NEAR_SPAN: i32 = 4;
-const WIDTH: usize = (CHUNK_SIZE + HALO * 2) as usize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ground {
@@ -33,61 +32,12 @@ pub struct Column {
     pub ground: Ground,
 }
 
-pub struct TerrainMap {
-    shapes: Vec<Shape>,
-    columns: Vec<Column>,
-}
-
-impl TerrainMap {
-    pub fn build(terrain: &Terrain, chunk_x: i32, chunk_z: i32) -> Self {
-        let origin_x = chunk_x * CHUNK_SIZE;
-        let origin_z = chunk_z * CHUNK_SIZE;
-        let mut shapes = vec![
-            Shape {
-                elevation: 0.0,
-                region: 0.0
-            };
-            WIDTH * WIDTH
-        ];
-        for x in -HALO..CHUNK_SIZE + HALO {
-            for z in -HALO..CHUNK_SIZE + HALO {
-                shapes[index(x, z)] = terrain.shape_at(origin_x + x, origin_z + z);
-            }
-        }
-        let mut columns = Vec::with_capacity((CHUNK_SIZE * CHUNK_SIZE) as usize);
-        for x in 0..CHUNK_SIZE {
-            for z in 0..CHUNK_SIZE {
-                let wx = origin_x + x;
-                let wz = origin_z + z;
-                let shape = shapes[index(x, z)];
-                let elevation = |dx, dz| shapes[index(x + dx, z + dz)].elevation;
-                let slope = slope_from(NEAR_SPAN, elevation);
-                let landform_slope = slope_from(HALO, elevation);
-                columns.push(classify(terrain, wx, wz, shape, slope, landform_slope));
-            }
-        }
-        Self { shapes, columns }
-    }
-
-    pub fn get(&self, x: i32, z: i32) -> Column {
-        self.columns[(x * CHUNK_SIZE + z) as usize]
-    }
-
-    pub fn height(&self, x: i32, z: i32) -> i32 {
-        self.shapes[index(x, z)].elevation.round() as i32
-    }
-}
-
 pub fn column_at(terrain: &Terrain, x: i32, z: i32) -> Column {
     let shape = terrain.shape_at(x, z);
     let elevation = |dx, dz| terrain.elevation_at(x + dx, z + dz);
     let slope = slope_from(NEAR_SPAN, elevation);
     let landform_slope = slope_from(HALO, elevation);
     classify(terrain, x, z, shape, slope, landform_slope)
-}
-
-fn index(x: i32, z: i32) -> usize {
-    ((x + HALO) as usize) * WIDTH + (z + HALO) as usize
 }
 
 fn slope_from(span: i32, mut elevation: impl FnMut(i32, i32) -> f32) -> f32 {
@@ -157,22 +107,5 @@ mod tests {
             classify(&terrain, 0, 0, shape(150.0), 0.5, 0.5).ground,
             Ground::Snow
         );
-    }
-
-    #[test]
-    fn chunk_edges_match_point_samples() {
-        let terrain = Terrain::with_seed(42);
-        for chunk_x in [-2, 0, 1] {
-            let map = TerrainMap::build(&terrain, chunk_x, -1);
-            for x in [0, CHUNK_SIZE - 1] {
-                for z in [0, CHUNK_SIZE - 1] {
-                    let from_map = map.get(x, z);
-                    let from_point = column_at(&terrain, chunk_x * CHUNK_SIZE + x, -CHUNK_SIZE + z);
-                    assert_eq!(from_map.height, from_point.height);
-                    assert_eq!(from_map.ground, from_point.ground);
-                    assert!((from_map.slope - from_point.slope).abs() < 0.00001);
-                }
-            }
-        }
     }
 }

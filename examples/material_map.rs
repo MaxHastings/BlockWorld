@@ -6,8 +6,8 @@
 mod terrain;
 
 use image::{Rgb, RgbImage};
-use terrain::map::{Ground, TerrainMap};
-use terrain::{Terrain, CHUNK_SIZE};
+use terrain::map::{column_at, Ground};
+use terrain::Terrain;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
@@ -25,34 +25,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut image = RgbImage::new(size, size);
     let min_x = center_x - size as i32 / 2;
     let min_z = center_z - size as i32 / 2;
-    let max_x = min_x + size as i32 - 1;
-    let max_z = min_z + size as i32 - 1;
-    for chunk_x in min_x.div_euclid(CHUNK_SIZE)..=max_x.div_euclid(CHUNK_SIZE) {
-        for chunk_z in min_z.div_euclid(CHUNK_SIZE)..=max_z.div_euclid(CHUNK_SIZE) {
-            let map = TerrainMap::build(&terrain, chunk_x, chunk_z);
-            for x in 0..CHUNK_SIZE {
-                for z in 0..CHUNK_SIZE {
-                    let world_x = chunk_x * CHUNK_SIZE + x;
-                    let world_z = chunk_z * CHUNK_SIZE + z;
-                    if world_x < min_x || world_x > max_x || world_z < min_z || world_z > max_z {
-                        continue;
-                    }
-                    let column = map.get(x, z);
-                    let base: [u8; 3] = match column.ground {
-                        Ground::Grass { .. } => [83, 132, 48],
-                        Ground::Rock { andesite: false } => [113, 116, 116],
-                        Ground::Rock { andesite: true } => [143, 139, 132],
-                        Ground::Snow => [238, 241, 238],
-                    };
-                    let shade = (0.82 + column.elevation * 0.0015).clamp(0.65, 1.1);
-                    let color = base.map(|channel| (channel as f32 * shade).min(255.0) as u8);
-                    image.put_pixel(
-                        (world_x - min_x) as u32,
-                        (world_z - min_z) as u32,
-                        Rgb(color),
-                    );
-                }
-            }
+    for dx in 0..size as i32 {
+        for dz in 0..size as i32 {
+            let column = column_at(&terrain, min_x + dx, min_z + dz);
+            let base: [u8; 3] = match column.ground {
+                Ground::Grass { .. } => [83, 132, 48],
+                Ground::Rock { andesite: false } => [113, 116, 116],
+                Ground::Rock { andesite: true } => [143, 139, 132],
+                Ground::Snow => [238, 241, 238],
+            };
+            let shade = (0.82 + column.elevation * 0.0015).clamp(0.65, 1.1);
+            let color = base.map(|channel| (channel as f32 * shade).min(255.0) as u8);
+            image.put_pixel(dx as u32, dz as u32, Rgb(color));
         }
     }
     image.save(&args[5])?;

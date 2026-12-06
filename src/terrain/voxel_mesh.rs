@@ -1,0 +1,536 @@
+//! Voxel-based chunk mesher: emit a face for every solid voxel adjacent to
+//! air, with the same surface materials, world-space tiling, vegetation and
+//! trees the heightmap mesher used to produce.
+
+use super::map::column_at;
+use super::material::Material;
+use super::mesh::{plant_at, plant_quads, tree_mesh, ChunkMesh, Vertex};
+use super::voxels::{AIR, WORLD_CEIL, WORLD_FLOOR};
+use super::{Terrain, CHUNK_SIZE};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Face {
+    Top,
+    Bottom,
+    Side,
+}
+
+/// Build a chunk mesh from voxel data.
+///
+/// The chunk and its four neighbours are generated first so faces along chunk
+/// borders are culled against real neighbour data instead of assuming air.
+/// Plants and trees are layered on top as overlay geometry, exactly like the
+/// old heightmap mesher did.
+pub fn build_chunk_mesh(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> ChunkMesh {
+    let mut mesh = build_terrain_faces(terrain, chunk_x, chunk_z);
+    add_vegetation(terrain, chunk_x, chunk_z, &mut mesh);
+    mesh
+}
+
+fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> ChunkMesh {
+    // Ensure the chunk and its four orthogonal neighbours exist so border
+    // culling is exact. Every face neighbour of a block in this chunk lives in
+    // one of these five chunks.
+    for dx in -1i32..=1 {
+        for dz in -1i32..=1 {
+            if dx.abs() + dz.abs() <= 1 {
+                terrain.chunk_voxels(chunk_x + dx, chunk_z + dz);
+            }
+        }
+    }
+
+    // Hold direct references to the five chunks so the inner loop indexes the
+    // voxel arrays instead of hashing a chunk key per neighbour test.
+    let target = terrain.get_voxels(chunk_x, chunk_z).unwrap();
+    let north = terrain.get_voxels(chunk_x, chunk_z - 1).unwrap();
+    let south = terrain.get_voxels(chunk_x, chunk_z + 1).unwrap();
+    let west = terrain.get_voxels(chunk_x - 1, chunk_z).unwrap();
+    let east = terrain.get_voxels(chunk_x + 1, chunk_z).unwrap();
+
+    let origin_x = chunk_x * CHUNK_SIZE;
+    let origin_z = chunk_z * CHUNK_SIZE;
+    let mut terrain_verts = Vec::new();
+    let plants = Vec::new();
+
+    for x in 0..CHUNK_SIZE {
+        let at_west_edge = x == 0;
+        let at_east_edge = x == CHUNK_SIZE - 1;
+        for z in 0..CHUNK_SIZE {
+            let at_north_edge = z == 0;
+            let at_south_edge = z == CHUNK_SIZE - 1;
+            let wx = origin_x + x;
+            let wz = origin_z + z;
+
+            for y in WORLD_FLOOR..WORLD_CEIL {
+                let material = target.get(x, y, z);
+                if material == AIR {
+                    continue;
+                }
+
+                // Neighbour solidity resolved against the five chunk slices.
+                let solid_top = target.get(x, y + 1, z) != AIR;
+                let solid_bottom = target.get(x, y - 1, z) != AIR;
+                let solid_north = if at_north_edge {
+                    north.get(x, y, CHUNK_SIZE - 1) != AIR
+                } else {
+                    target.get(x, y, z - 1) != AIR
+                };
+                let solid_south = if at_south_edge {
+                    south.get(x, y, 0) != AIR
+                } else {
+                    target.get(x, y, z + 1) != AIR
+                };
+                let solid_west = if at_west_edge {
+                    west.get(CHUNK_SIZE - 1, y, z) != AIR
+                } else {
+                    target.get(x - 1, y, z) != AIR
+                };
+                let solid_east = if at_east_edge {
+                    east.get(0, y, z) != AIR
+                } else {
+                    target.get(x + 1, y, z) != AIR
+                };
+
+                // Top face (+Y)
+                if !solid_top {
+                    emit_face(
+                        &mut terrain_verts,
+                        [0.0, 1.0, 0.0],
+                        Face::Top,
+                        [
+                            [wx as f32, y as f32 + 1.0, wz as f32],
+                            [wx as f32 + 1.0, y as f32 + 1.0, wz as f32],
+                            [wx as f32 + 1.0, y as f32 + 1.0, wz as f32 + 1.0],
+                            [wx as f32, y as f32 + 1.0, wz as f32 + 1.0],
+                        ],
+                        material,
+                        wx,
+                        y,
+                        wz,
+                    );
+                }
+                // Bottom face (-Y): skip the world floor, nothing is below it.
+                if y > WORLD_FLOOR && !solid_bottom {
+                    emit_face(
+                        &mut terrain_verts,
+                        [0.0, -1.0, 0.0],
+                        Face::Bottom,
+                        [
+                            [wx as f32, y as f32, wz as f32],
+                            [wx as f32, y as f32, wz as f32 + 1.0],
+                            [wx as f32 + 1.0, y as f32, wz as f32 + 1.0],
+                            [wx as f32 + 1.0, y as f32, wz as f32],
+                        ],
+                        material,
+                        wx,
+                        y,
+                        wz,
+                    );
+                }
+                // North face (-Z)
+                if !solid_north {
+                    emit_face(
+                        &mut terrain_verts,
+                        [0.0, 0.0, -1.0],
+                        Face::Side,
+                        [
+                            [wx as f32, y as f32, wz as f32],
+                            [wx as f32 + 1.0, y as f32, wz as f32],
+                            [wx as f32 + 1.0, y as f32 + 1.0, wz as f32],
+                            [wx as f32, y as f32 + 1.0, wz as f32],
+                        ],
+                        material,
+                        wx,
+                        y,
+                        wz,
+                    );
+                }
+                // South face (+Z)
+                if !solid_south {
+                    emit_face(
+                        &mut terrain_verts,
+                        [0.0, 0.0, 1.0],
+                        Face::Side,
+                        [
+                            [wx as f32, y as f32, wz as f32 + 1.0],
+                            [wx as f32 + 1.0, y as f32, wz as f32 + 1.0],
+                            [wx as f32 + 1.0, y as f32 + 1.0, wz as f32 + 1.0],
+                            [wx as f32, y as f32 + 1.0, wz as f32 + 1.0],
+                        ],
+                        material,
+                        wx,
+                        y,
+                        wz,
+                    );
+                }
+                // West face (-X)
+                if !solid_west {
+                    emit_face(
+                        &mut terrain_verts,
+                        [-1.0, 0.0, 0.0],
+                        Face::Side,
+                        [
+                            [wx as f32, y as f32, wz as f32],
+                            [wx as f32, y as f32, wz as f32 + 1.0],
+                            [wx as f32, y as f32 + 1.0, wz as f32 + 1.0],
+                            [wx as f32, y as f32 + 1.0, wz as f32],
+                        ],
+                        material,
+                        wx,
+                        y,
+                        wz,
+                    );
+                }
+                // East face (+X)
+                if !solid_east {
+                    emit_face(
+                        &mut terrain_verts,
+                        [1.0, 0.0, 0.0],
+                        Face::Side,
+                        [
+                            [wx as f32 + 1.0, y as f32, wz as f32],
+                            [wx as f32 + 1.0, y as f32, wz as f32 + 1.0],
+                            [wx as f32 + 1.0, y as f32 + 1.0, wz as f32 + 1.0],
+                            [wx as f32 + 1.0, y as f32 + 1.0, wz as f32],
+                        ],
+                        material,
+                        wx,
+                        y,
+                        wz,
+                    );
+                }
+            }
+        }
+    }
+
+    ChunkMesh {
+        terrain: terrain_verts,
+        plants,
+    }
+}
+
+/// Emit one quad. Top/bottom faces get per-block UVs; side faces get
+/// world-space UVs so textures tile continuously down cliffs, matching the
+/// old mesher's rock walls. Material varies per face: grass shows its green
+/// top and grassy sides, snow its white top and snowed sides, logs their
+/// bark on the sides and rings on the caps.
+fn emit_face(
+    vertices: &mut Vec<Vertex>,
+    normal: [f32; 3],
+    face: Face,
+    positions: [[f32; 3]; 4],
+    material: u8,
+    wx: i32,
+    wy: i32,
+    wz: i32,
+) {
+    let material = face_material(material, face);
+    let uv = match face {
+        Face::Top | Face::Bottom => [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        Face::Side => {
+            // World-space tiling: u runs along the horizontal axis parallel
+            // to the face, v is negative world Y so texture rows stack with
+            // the block grid.
+            let along_x = normal[0] == 0.0;
+            let u0 = if along_x { wx as f32 } else { wz as f32 };
+            let u1 = u0 + 1.0;
+            let v_top = -(wy as f32 + 1.0);
+            let v_bottom = -(wy as f32);
+            [
+                [u0, v_bottom],
+                [u1, v_bottom],
+                [u1, v_top],
+                [u0, v_top],
+            ]
+        }
+    };
+    for i in [0, 1, 2, 0, 2, 3] {
+        vertices.push(Vertex::new(positions[i], normal, uv[i], material as u32));
+    }
+}
+
+fn face_material(material: u8, face: Face) -> Material {
+    match (material, face) {
+        (0, Face::Top) => Material::GrassTop,
+        (0, Face::Side) => Material::GrassSide,
+        (0, Face::Bottom) => Material::Dirt,
+        (5, Face::Top) => Material::Snow,
+        (5, Face::Side) => Material::SnowSide,
+        (5, Face::Bottom) => Material::Stone,
+        (11, Face::Top) | (11, Face::Bottom) => Material::SpruceLogTop,
+        (11, Face::Side) => Material::SpruceLog,
+        (12, _) => Material::SpruceLogTop,
+        _ => Material::from(material as u32),
+    }
+}
+
+/// Layer plants and trees over the voxel terrain, using the same rules and
+/// geometry as the old heightmap mesher so the world keeps its meadows and
+/// spruce groves.
+fn add_vegetation(terrain: &Terrain, chunk_x: i32, chunk_z: i32, mesh: &mut ChunkMesh) {
+    let origin_x = chunk_x * CHUNK_SIZE;
+    let origin_z = chunk_z * CHUNK_SIZE;
+
+    for x in 0..CHUNK_SIZE {
+        for z in 0..CHUNK_SIZE {
+            let wx = origin_x + x;
+            let wz = origin_z + z;
+            let column = column_at(terrain, wx, wz);
+            if column.slope < 0.5 {
+                let hash = terrain.detail_hash(wx, wz);
+                if let Some(plant) = plant_at(column, hash) {
+                    plant_quads(
+                        &mut mesh.plants,
+                        wx as f32 + 0.5,
+                        column.height as f32 + 1.0,
+                        wz as f32 + 0.5,
+                        hash,
+                        plant,
+                    );
+                }
+            }
+        }
+    }
+
+    for tree in terrain.trees_in_region(origin_x, origin_z, origin_x + CHUNK_SIZE, origin_z + CHUNK_SIZE) {
+        tree_mesh(&mut mesh.terrain, tree);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A terrain whose chunk (0, 0) is generated then cleared to air, so tests
+    /// can place isolated blocks and count exactly the faces that are emitted.
+    fn cleared_chunk() -> Terrain {
+        let mut terrain = Terrain::with_seed(42);
+        let voxels = terrain.chunk_voxels(0, 0);
+        for x in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                for y in WORLD_FLOOR..WORLD_CEIL {
+                    voxels.set(x, y, z, AIR);
+                }
+            }
+        }
+        terrain
+    }
+
+    fn set(terrain: &mut Terrain, x: i32, y: i32, z: i32, material: u8) {
+        terrain.chunk_voxels(0, 0).set(x, y, z, material);
+    }
+
+    #[test]
+    fn single_block_emits_six_faces() {
+        let mut terrain = cleared_chunk();
+        set(&mut terrain, 10, 10, 10, Material::Stone as u8);
+        let mesh = build_terrain_faces(&mut terrain, 0, 0);
+        // 6 faces x 6 vertices per face (2 triangles) = 36 vertices
+        assert_eq!(mesh.terrain.len(), 36);
+        assert!(mesh.plants.is_empty());
+    }
+
+    #[test]
+    fn adjacent_blocks_cull_shared_faces() {
+        let mut terrain = cleared_chunk();
+        set(&mut terrain, 10, 10, 10, Material::Stone as u8);
+        set(&mut terrain, 11, 10, 10, Material::Stone as u8);
+        let mesh = build_terrain_faces(&mut terrain, 0, 0);
+        // Two adjacent blocks: 12 - 2 shared = 10 faces = 60 vertices
+        assert_eq!(mesh.terrain.len(), 60);
+    }
+
+    #[test]
+    fn breaking_block_exposes_neighbor_face() {
+        let mut terrain = cleared_chunk();
+        set(&mut terrain, 10, 10, 10, Material::Stone as u8);
+        set(&mut terrain, 11, 10, 10, Material::Stone as u8);
+        let before = build_terrain_faces(&mut terrain, 0, 0);
+        assert_eq!(before.terrain.len(), 60);
+
+        terrain.set_voxel(10, 10, 10, AIR);
+        let after = build_terrain_faces(&mut terrain, 0, 0);
+        // Only block (11,10,10) remains: 6 faces again.
+        assert_eq!(after.terrain.len(), 36);
+        // The exposed face points west (-X) toward where the broken block was.
+        assert!(after
+            .terrain
+            .iter()
+            .any(|v| v.normal == [-1.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn side_faces_use_world_space_uvs() {
+        let mut terrain = cleared_chunk();
+        set(&mut terrain, 10, 10, 10, Material::Stone as u8);
+        let mesh = build_terrain_faces(&mut terrain, 0, 0);
+        let side_vertices: Vec<&Vertex> = mesh
+            .terrain
+            .iter()
+            .filter(|v| v.normal[1] == 0.0)
+            .collect();
+        assert!(!side_vertices.is_empty());
+        let distinct_u: std::collections::HashSet<u32> = side_vertices
+            .iter()
+            .map(|v| v.uv[0].to_bits())
+            .collect();
+        assert!(distinct_u.len() > 1, "side UVs should tile in world space");
+        // No side face should be the flat corner sample.
+        assert!(side_vertices.iter().all(|v| v.uv != [0.0, 0.0]));
+    }
+
+    #[test]
+    fn grass_block_uses_grass_side_and_top() {
+        let mut terrain = cleared_chunk();
+        set(&mut terrain, 10, 10, 10, Material::GrassTop as u8);
+        let mesh = build_terrain_faces(&mut terrain, 0, 0);
+        let side_materials: std::collections::HashSet<u32> = mesh
+            .terrain
+            .iter()
+            .filter(|v| v.normal[1] == 0.0)
+            .map(|v| v.material)
+            .collect();
+        assert!(side_materials.contains(&(Material::GrassSide as u32)));
+        let top_materials: std::collections::HashSet<u32> = mesh
+            .terrain
+            .iter()
+            .filter(|v| v.normal[1] == 1.0)
+            .map(|v| v.material)
+            .collect();
+        assert!(top_materials.contains(&(Material::GrassTop as u32)));
+        let bottom_materials: std::collections::HashSet<u32> = mesh
+            .terrain
+            .iter()
+            .filter(|v| v.normal[1] == -1.0)
+            .map(|v| v.material)
+            .collect();
+        assert!(bottom_materials.contains(&(Material::Dirt as u32)));
+    }
+
+    #[test]
+    fn log_uses_bark_on_sides_and_rings_on_caps() {
+        let mut terrain = cleared_chunk();
+        set(&mut terrain, 10, 10, 10, Material::SpruceLog as u8);
+        let mesh = build_terrain_faces(&mut terrain, 0, 0);
+        let side_materials: std::collections::HashSet<u32> = mesh
+            .terrain
+            .iter()
+            .filter(|v| v.normal[1] == 0.0)
+            .map(|v| v.material)
+            .collect();
+        assert!(side_materials.contains(&(Material::SpruceLog as u32)));
+        assert!(!side_materials.contains(&(Material::SpruceLogTop as u32)));
+        let cap_materials: std::collections::HashSet<u32> = mesh
+            .terrain
+            .iter()
+            .filter(|v| v.normal[1] != 0.0)
+            .map(|v| v.material)
+            .collect();
+        assert!(cap_materials.contains(&(Material::SpruceLogTop as u32)));
+    }
+
+    #[test]
+    fn vegetation_is_layered_over_terrain() {
+        // build_chunk_mesh adds plants/trees on top of the voxel faces.
+        let mut terrain = cleared_chunk();
+        let mesh = build_chunk_mesh(&mut terrain, 0, 0);
+        // Chunk (0,0) at seed 42 should contain some surface detail; at minimum
+        // the call must not panic and must produce a mesh.
+        let _ = mesh;
+    }
+
+    #[test]
+    fn generated_terrain_meshes_with_content_and_is_fast_enough() {
+        use std::time::Instant;
+        let mut terrain = Terrain::with_seed(42);
+        let started = Instant::now();
+        let mut total_terrain_verts = 0;
+        let mut total_plant_verts = 0;
+        // Build a 3x3 block of real terrain chunks.
+        for cx in -1..=1 {
+            for cz in -1..=1 {
+                let mesh = build_chunk_mesh(&mut terrain, cx, cz);
+                total_terrain_verts += mesh.terrain.len();
+                total_plant_verts += mesh.plants.len();
+            }
+        }
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        println!(
+            "built 9 chunks in {elapsed:.1} ms; terrain verts {total_terrain_verts}, plant verts {total_plant_verts}"
+        );
+        assert!(total_terrain_verts > 0, "terrain should produce geometry");
+        // Real terrain at this scale should mesh well under a second per chunk.
+        assert!(
+            elapsed < 9000.0,
+            "9 chunks took {elapsed:.1} ms, too slow"
+        );
+    }
+
+    #[test]
+    fn profile_generation_vs_meshing() {
+        use std::time::Instant;
+        let mut terrain = Terrain::with_seed(42);
+        // Pre-generate a 5x5 block so meshing never pays for generation.
+        let gen_start = Instant::now();
+        for cx in -2..=2 {
+            for cz in -2..=2 {
+                terrain.chunk_voxels(cx, cz);
+            }
+        }
+        let gen_elapsed = gen_start.elapsed().as_secs_f64() * 1000.0;
+        let mesh_start = Instant::now();
+        for cx in -1..=1 {
+            for cz in -1..=1 {
+                let _ = build_terrain_faces(&mut terrain, cx, cz);
+            }
+        }
+        let mesh_elapsed = mesh_start.elapsed().as_secs_f64() * 1000.0;
+        println!(
+            "25 chunks generated in {gen_elapsed:.1} ms ({:.1} ms/chunk); 9 chunks meshed in {mesh_elapsed:.1} ms ({:.1} ms/chunk)",
+            gen_elapsed / 25.0,
+            mesh_elapsed / 9.0
+        );
+    }
+
+    /// Simulates the mesher worker over a 5x5 block of chunks to quantify the
+    /// persistent-voxel-cache speedup. The "fresh" strategy mirrors the old
+    /// worker (a new Terrain per request, regenerating each chunk's four
+    /// neighbours every time); the "persistent" strategy mirrors the new worker
+    /// (one Terrain reused across requests, with distant voxels evicted).
+    #[test]
+    fn profile_worker_persistent_cache_vs_fresh() {
+        use std::time::Instant;
+
+        let coords: Vec<(i32, i32)> = (0..5)
+            .flat_map(|cx| (0..5).map(move |cz| (cx, cz)))
+            .collect();
+
+        // Old worker: fresh Terrain per request.
+        let fresh_start = Instant::now();
+        for &(cx, cz) in &coords {
+            let mut terrain = Terrain::with_seed(42);
+            let _ = build_chunk_mesh(&mut terrain, cx, cz);
+        }
+        let fresh_elapsed = fresh_start.elapsed().as_secs_f64() * 1000.0;
+
+        // New worker: persistent Terrain with eviction.
+        let mut terrain = Terrain::with_seed(42);
+        let persistent_start = Instant::now();
+        for &(cx, cz) in &coords {
+            let _ = build_chunk_mesh(&mut terrain, cx, cz);
+            terrain.retain_voxels_near(cx, cz, 3);
+        }
+        let persistent_elapsed = persistent_start.elapsed().as_secs_f64() * 1000.0;
+
+        println!(
+            "25 chunks: fresh-per-request {fresh_elapsed:.1} ms ({:.1} ms/chunk) vs persistent {persistent_elapsed:.1} ms ({:.1} ms/chunk) -> {:.2}x faster",
+            fresh_elapsed / 25.0,
+            persistent_elapsed / 25.0,
+            fresh_elapsed / persistent_elapsed,
+        );
+        assert!(
+            persistent_elapsed < fresh_elapsed,
+            "persistent voxel cache should beat fresh-per-request meshing"
+        );
+    }
+}

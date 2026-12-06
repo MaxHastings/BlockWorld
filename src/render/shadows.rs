@@ -11,7 +11,7 @@ pub(super) const SHADOW_DISTANCE: f32 = 160.0;
 pub(super) const DISTANCE_FADE: f32 = 32.0;
 /// Reserve resident geometry upstream of every fully shadowed receiver.
 pub(super) const CASTER_RESERVE: f32 = 128.0;
-const FILTER_RADIUS_TEXELS: f32 = 2.0;
+const FILTER_RADIUS_TEXELS: f32 = 1.0;
 
 pub(super) struct Frame {
     pub view_projection: [Mat4; CASCADE_COUNT],

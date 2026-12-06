@@ -9,7 +9,8 @@ use glam::Vec3;
 use super::geometry::Bounds;
 use super::geometry::Mesh;
 
-use crate::terrain::mesh::{build_chunk, ChunkMesh, Vertex};
+use crate::terrain::mesh::{ChunkMesh, Vertex};
+use crate::terrain::voxel_mesh::build_chunk_mesh;
 use crate::terrain::{Terrain, CHUNK_SIZE, VIEW_RADIUS};
 
 struct Chunk {
@@ -20,15 +21,21 @@ struct Chunk {
 pub struct ChunkCache {
     generation: u64,
     chunks: HashMap<(i32, i32), Chunk>,
+    dirty_chunks: std::collections::HashSet<(i32, i32)>,
     requests: Sender<BuildRequest>,
     results: Receiver<BuildResult>,
     worker_busy: bool,
     profile: bool,
 }
 
+/// Everything the mesher worker needs to rebuild one chunk without sharing the
+/// main thread's cached voxels. The worker reconstructs the terrain from the
+/// seed and replays the player edits that fall near the chunk.
 struct BuildRequest {
-    terrain: Terrain,
+    seed: u32,
+    generation: u64,
     coordinate: (i32, i32),
+    edits: Vec<((i32, i32, i32), u8)>,
 }
 
 struct BuildResult {
@@ -45,13 +52,28 @@ impl ChunkCache {
         thread::Builder::new()
             .name("terrain mesher".into())
             .spawn(move || {
+                // One Terrain persists across requests so the neighbour chunks
+                // generated for border culling are reused instead of being
+                // regenerated for every chunk meshed. It is rebuilt only when
+                // the world's generation (seed) changes.
+                let mut worker_terrain: Option<Terrain> = None;
+                let mut worker_generation = u64::MAX;
                 while let Ok(request) = request_receiver.recv() {
                     let started = Instant::now();
+                    if worker_terrain.is_none() || worker_generation != request.generation {
+                        worker_terrain = Some(Terrain::with_seed(request.seed));
+                        worker_generation = request.generation;
+                    }
+                    let terrain = worker_terrain.as_mut().expect("worker terrain initialised");
+                    terrain.apply_edits(&request.edits);
                     let mesh =
-                        build_chunk(&request.terrain, request.coordinate.0, request.coordinate.1);
+                        build_chunk_mesh(terrain, request.coordinate.0, request.coordinate.1);
+                    // Keep the persistent cache bounded around the region being
+                    // meshed; distant chunks regenerate on demand if revisited.
+                    terrain.retain_voxels_near(request.coordinate.0, request.coordinate.1, 3);
                     if result_sender
                         .send(BuildResult {
-                            generation: request.terrain.generation(),
+                            generation: request.generation,
                             coordinate: request.coordinate,
                             mesh,
                             build_ms: started.elapsed().as_secs_f64() * 1000.0,
@@ -65,6 +87,7 @@ impl ChunkCache {
         Ok(Self {
             generation: 0,
             chunks: HashMap::new(),
+            dirty_chunks: std::collections::HashSet::new(),
             requests,
             results,
             worker_busy: false,
@@ -76,6 +99,11 @@ impl ChunkCache {
         self.chunks
             .values()
             .flat_map(|chunk| std::iter::once(&chunk.surface).chain(chunk.plants.iter()))
+    }
+
+    /// Mark a chunk as dirty (needs rebuild).
+    pub fn mark_dirty(&mut self, chunk_x: i32, chunk_z: i32) {
+        self.dirty_chunks.insert((chunk_x, chunk_z));
     }
 
     /// Largest conservative horizontal disk with no holes in chunk residency.
@@ -103,12 +131,24 @@ impl ChunkCache {
 
         // One request at a time avoids a queue of chunks for positions left behind.
         if !self.worker_busy {
-            if let Some(coordinate) = nearest_missing(center, VIEW_RADIUS, |coordinate| {
-                self.chunks.contains_key(&coordinate)
-            }) {
+            // First, check for dirty chunks that need rebuilding
+            let dirty_coordinate = self.dirty_chunks.iter()
+                .find(|&&coord| within_radius(coord, center, VIEW_RADIUS + 1))
+                .copied();
+            
+            let coordinate = dirty_coordinate.or_else(|| {
+                nearest_missing(center, VIEW_RADIUS, |coordinate| {
+                    self.chunks.contains_key(&coordinate)
+                })
+            });
+            
+            if let Some(coordinate) = coordinate {
+                self.dirty_chunks.remove(&coordinate);
                 let request = BuildRequest {
-                    terrain: terrain.clone(),
+                    seed: terrain.seed(),
+                    generation: terrain.generation(),
                     coordinate,
+                    edits: terrain.edits_near(coordinate.0, coordinate.1, 1),
                 };
                 self.requests.send(request).expect("terrain mesher stopped");
                 self.worker_busy = true;
