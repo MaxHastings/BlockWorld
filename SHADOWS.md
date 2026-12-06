@@ -10,8 +10,8 @@ Its basis follows the sun's analytic orbit tangent, so it remains continuous
 through noon and day wrap. Shadow texels still rotate with the sun, as the
 projected light direction changes.
 
-The shader uses a 4 by 4 separable tent filter. For each tap it corrects the
-comparison depth to the receiver's geometric plane. That correction is
+The shader uses a 2 by 2 tent filter. For each tap it corrects the comparison
+depth to the receiver's geometric plane. That correction is
 ill-conditioned when a face is nearly edge-on to the sun, so the denominator
 is bounded and the correction and shadow contribution fade smoothly at grazing
 angles. The shadow rasterizer also applies a small constant and slope-scaled
