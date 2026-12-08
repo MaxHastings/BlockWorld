@@ -87,6 +87,18 @@ impl Terrain {
         }
     }
 
+    /// Restore a persisted world: seed first (clears caches), then the edit log.
+    pub fn restore(&mut self, seed: u32, edits: HashMap<(i32, i32, i32), u8>) {
+        self.set_seed(seed);
+        self.edits = edits;
+        self.voxels.clear();
+    }
+
+    /// The player edit log, for persistence.
+    pub fn edit_log(&self) -> &HashMap<(i32, i32, i32), u8> {
+        &self.edits
+    }
+
     pub fn elevation_at(&self, x: i32, z: i32) -> f32 {
         self.shape_at(x, z).elevation
     }

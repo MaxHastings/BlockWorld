@@ -8,6 +8,7 @@
 .project
 .settings/
 /viewpoint.bwv
+/world.bwv
 
 # Keep the local texture collection available for experiments. The active
 # renderer commits only the images embedded by src/terrain/material.rs.
@@ -38,3 +39,8 @@
 !/res/blocks/log_birch_top.png
 !/res/blocks/water.png
 !/res/blocks/torch.png
+!/res/blocks/coal_ore.png
+!/res/blocks/iron_ore.png
+!/res/blocks/gold_ore.png
+!/res/blocks/lapis_ore.png
+!/res/blocks/diamond_ore.png

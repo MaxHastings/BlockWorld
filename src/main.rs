@@ -2,14 +2,16 @@ mod game;
 mod render;
 mod terrain;
 mod viewpoint;
+mod world;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use game::Game;
 use render::Renderer;
 use viewpoint::Viewpoint;
+use world::World;
 use winit::dpi::LogicalSize;
 use winit::event::{DeviceEvent, ElementState, Event, MouseButton, WindowEvent};
 use winit::event_loop::{ControlFlow, EventLoop};
@@ -52,7 +54,15 @@ fn run() -> Result<(), String> {
     let viewpoint_path = viewpoint
         .clone()
         .unwrap_or_else(|| PathBuf::from("viewpoint.bwv"));
+    let world_path = PathBuf::from("world.bwv");
     let mut game = seed.map_or_else(Game::new, Game::with_seed);
+    if seed.is_none() {
+        match World::load(&world_path) {
+            Ok(Some(world)) => game.restore_world(world.seed, world.edits),
+            Ok(None) => {}
+            Err(error) => eprintln!("World file ignored: {error}"),
+        }
+    }
     if let Some(path) = &viewpoint {
         if path.exists() {
             Viewpoint::load(path)?.apply(&mut game, seed);
@@ -93,7 +103,10 @@ fn run() -> Result<(), String> {
                 }
                 Event::WindowEvent { event, window_id } if window_id == window.id() => {
                     match event {
-                        WindowEvent::CloseRequested => event_loop.exit(),
+                        WindowEvent::CloseRequested => {
+                            save_world(&game, &world_path);
+                            event_loop.exit();
+                        }
                         WindowEvent::Focused(is_focused) => {
                             focused = is_focused;
                             if focused {
@@ -107,6 +120,7 @@ fn run() -> Result<(), String> {
                             if let PhysicalKey::Code(key) = event.physical_key {
                                 if event.state == ElementState::Pressed {
                                     if key == KeyCode::Escape {
+                                        save_world(&game, &world_path);
                                         event_loop.exit();
                                     }
                                     if !event.repeat {
@@ -250,6 +264,13 @@ fn mark_edited_chunks(renderer: &mut Renderer, bx: i32, bz: i32) {
     }
     if local_z == crate::terrain::CHUNK_SIZE - 1 {
         renderer.mark_chunk_dirty(cx, cz + 1);
+    }
+}
+
+fn save_world(game: &Game, path: &Path) {
+    match World::from_game(game).save(path) {
+        Ok(()) => eprintln!("Saved world to {}", path.display()),
+        Err(error) => eprintln!("{error}"),
     }
 }
 

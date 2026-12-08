@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use glam::Vec3;
 use winit::keyboard::KeyCode;
@@ -80,6 +80,14 @@ impl Game {
         self.sky_seconds = sky_seconds;
         self.time_paused = true;
         self.walking = false;
+        self.vertical_velocity = 0.0;
+        self.grounded = false;
+    }
+
+    /// Restore a persisted world: seed, edit log, and a fresh spawn.
+    pub fn restore_world(&mut self, seed: u32, edits: HashMap<(i32, i32, i32), u8>) {
+        self.terrain.restore(seed, edits);
+        self.position = Vec3::new(0.0, self.terrain.ground_surface(0.0, 0.0) + 8.0, 0.0);
         self.vertical_velocity = 0.0;
         self.grounded = false;
     }

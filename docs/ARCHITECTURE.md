@@ -25,6 +25,7 @@ src/
   terrain/blocks.rs  chunk coordinate helpers
   terrain/material.rs Material enum + BlockClass registry (face/wind/alpha/shadow)
   viewpoint.rs       save/load camera+scene files
+  world.rs           persisted seed + edit log (save on quit, load on start)
 ```
 
 ## Data flow
