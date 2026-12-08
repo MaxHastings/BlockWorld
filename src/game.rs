@@ -201,7 +201,12 @@ impl Game {
                 self.vertical_velocity -= GRAVITY * dt;
             }
             self.position.y += self.vertical_velocity * dt;
-            let floor = self.terrain.ground_surface(self.position.x, self.position.z) + EYE_HEIGHT;
+            // Floor is the support below the feet (within step height), not the
+            // column top, so caves and overhangs don't teleport the player up.
+            let feet_y = self.position.y - EYE_HEIGHT;
+            let floor =
+                self.terrain.walk_support(self.position.x, self.position.z, feet_y, MAX_STEP_HEIGHT)
+                    + EYE_HEIGHT;
             if self.position.y <= floor {
                 self.position.y = floor;
                 self.vertical_velocity = 0.0;
@@ -329,6 +334,7 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::terrain::material::Material;
 
     #[test]
     fn day_clock_wraps_after_ten_minutes() {
@@ -424,5 +430,100 @@ mod tests {
         game.position = Vec3::new(10.5, 50.0, 10.5);
         assert_eq!(game.terrain.voxel_at(40, 170, 40), voxels::AIR);
         assert!(game.can_place_at(40, 170, 40));
+    }
+
+    // --- Walking-physics floor scenarios (consolidation Step 3.1 / finding N1) ---
+
+    /// A game whose chunk (0, 0) is generated then cleared to air, so tests can
+    /// craft isolated floors, ceilings, and overhangs and see exactly what the
+    /// walking physics observes.
+    fn cleared_game() -> Game {
+        let mut game = Game::with_seed(42);
+        let voxels = game.terrain.chunk_voxels(0, 0);
+        for x in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                for y in voxels::WORLD_FLOOR..voxels::WORLD_CEIL {
+                    voxels.set(x, y, z, voxels::AIR);
+                }
+            }
+        }
+        game
+    }
+
+    fn solid_layer(game: &mut Game, y: i32) {
+        let voxels = game.terrain.chunk_voxels(0, 0);
+        for x in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                voxels.set(x, y, z, Material::Stone as u8);
+            }
+        }
+    }
+
+    #[test]
+    fn walking_in_a_cave_rests_on_the_cave_floor() {
+        let mut game = cleared_game();
+        // A cave: solid floor at y=10 and a ceiling at y=14. The column top is
+        // the ceiling, but the feet must rest on the floor below, not teleport up.
+        solid_layer(&mut game, 10);
+        solid_layer(&mut game, 14);
+        game.walking = true;
+        game.position = Vec3::new(0.5, 12.7, 0.5); // feet at 11.0
+        game.update(0.05);
+        assert!(game.grounded, "player should be grounded on the cave floor");
+        assert!(
+            (game.position.y - 12.7).abs() < 0.1,
+            "player should rest on the cave floor, not the surface; got y={}",
+            game.position.y
+        );
+    }
+
+    #[test]
+    fn standing_on_flat_ground_is_unchanged() {
+        let mut game = cleared_game();
+        solid_layer(&mut game, 10);
+        game.walking = true;
+        game.position = Vec3::new(0.5, 12.7, 0.5); // feet at 11.0 = floor top
+        game.update(0.05);
+        assert!(game.grounded);
+        assert!(
+            (game.position.y - 12.7).abs() < 0.1,
+            "flat-ground standing unchanged; got y={}",
+            game.position.y
+        );
+    }
+
+    #[test]
+    fn walking_under_an_overhang_is_unchanged() {
+        let mut game = cleared_game();
+        solid_layer(&mut game, 10);
+        // An overhang above the head: it must neither lift nor block the player.
+        solid_layer(&mut game, 13);
+        game.walking = true;
+        game.position = Vec3::new(0.5, 12.7, 0.5);
+        game.update(0.05);
+        assert!(game.grounded);
+        assert!(
+            (game.position.y - 12.7).abs() < 0.1,
+            "an overhang should not change standing; got y={}",
+            game.position.y
+        );
+    }
+
+    #[test]
+    fn falling_from_a_ledge_lands_on_the_ground_below() {
+        let mut game = cleared_game();
+        solid_layer(&mut game, 10);
+        game.walking = true;
+        game.position = Vec3::new(0.5, 30.0, 0.5); // high above the floor
+        game.vertical_velocity = 0.0;
+        for _ in 0..200 {
+            game.update(0.05);
+        }
+        assert!(game.grounded, "player should land on the ground");
+        assert!(
+            (game.position.y - 12.7).abs() < 0.1,
+            "player should land on the ground below; got y={}",
+            game.position.y
+        );
     }
 }

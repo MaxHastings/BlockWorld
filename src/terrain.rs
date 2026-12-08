@@ -278,6 +278,38 @@ impl Terrain {
             .unwrap_or(voxels::WORLD_FLOOR as f32)
     }
 
+    /// Top of the highest support below the feet that the player can stand on
+    /// or step onto: the top face of the highest solid whose top is at or below
+    /// `feet_y + max_step_height`. Ceilings and overhangs above that limit are
+    /// excluded, so walking underground rests on the cave floor instead of being
+    /// teleported to the surface (consolidation finding N1 / Step 3.1). A
+    /// one-block step lifts the player; `ground_surface`/`column_surface` keep
+    /// their column-top semantics for spawn. Returns the world floor when
+    /// nothing supports the feet.
+    pub fn walk_support(&self, x: f32, z: f32, feet_y: f32, max_step_height: f32) -> f32 {
+        let wx = x.floor() as i32;
+        let wz = z.floor() as i32;
+        let step_limit = feet_y + max_step_height;
+        let (cx, cz) = (wx.div_euclid(CHUNK_SIZE), wz.div_euclid(CHUNK_SIZE));
+        if let Some(voxels) = self.get_voxels(cx, cz) {
+            let lx = wx.rem_euclid(CHUNK_SIZE);
+            let lz = wz.rem_euclid(CHUNK_SIZE);
+            // Scan downward from the highest candidate block. Capping the start
+            // by the column top keeps the scan short near the feet instead of
+            // descending from a high surface.
+            let column_top = voxels.top(lx, lz);
+            let start_y = (step_limit - 1.0).floor().min(column_top as f32) as i32;
+            for y in (voxels::WORLD_FLOOR..=start_y).rev() {
+                if voxels.is_solid(lx, y, lz) {
+                    return (y + 1) as f32;
+                }
+            }
+            return voxels::WORLD_FLOOR as f32;
+        }
+        // Ungenerated chunk: fall back to the heightmap column top.
+        (self.height_at(wx, wz) + 1) as f32
+    }
+
     /// Generate voxel chunks around a world position so nearby collision and
     /// raycasts never hit an ungenerated fallback.
     pub fn ensure_area_around(&mut self, x: f32, z: f32, radius: i32) {
