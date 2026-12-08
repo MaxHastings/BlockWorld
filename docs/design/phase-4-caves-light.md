@@ -117,3 +117,16 @@ All slices are class S (coupled generation/mesher/shader) → serial, orchestrat
   skipped by re-checking the material). Hotbar is 10 slots (keys 1-9, 0: torch,
   water). v1 deviation: torches are solid for physics/raycast (MC torches are
   pass-through). Worker 82.9 ms/chunk; 67 tests green.
+- Dec 2026 (consolidation Step 5): break particles now carry real light from
+  the voxel light field (`Terrain::light_probe` builds the same five-chunk
+  window; one-shot ~15 ms per break, acceptable as a user action; falls back
+  to a depth approximation when a neighbour chunk is ungenerated). Torch
+  cross-border lighting is regression-tested (`torch_light_crosses_chunk_border`):
+  torch range 14 < chunk width 64 and the orthogonal neighbour is always in
+  the plus-shaped window, so no seam at chunk borders is possible. Remaining
+  truncations, accepted v1: sources two or more chunks away do not propagate;
+  diagonal-corner routing is truncated (diagonal chunks absent from the
+  window). Trap for future callers: `WindowLight::light_at` returns FULL_SKY
+  for positions outside the window. 3×3 light window deferred — revisit only
+  when mesher optimization lands AND measured budget headroom exists
+  (post-Step-5 sustained runs 101.2–104.1 ms/chunk vs 110 ms). 116 tests green.

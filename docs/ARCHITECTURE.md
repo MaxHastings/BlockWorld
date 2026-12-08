@@ -45,6 +45,17 @@ src/
   culling stays correct
 - Chunk meshes are immutable once uploaded; rebuilds replace whole meshes
 - View radius 6; worker requests carry the edit context for the chunk
+- Light is derived at mesh time from a plus-shaped five-chunk window (target
+  chunk + four orthogonal neighbours): skylight columns with shadow-boundary
+  BFS spread, plus torch block light seeded at 14. Torch light is
+  border-safe — range 14 < chunk width 64, and the orthogonal neighbour is
+  always in the window (regression-tested, `torch_light_crosses_chunk_border`).
+  Known truncations, accepted for v1: light sources two or more chunks away do
+  not propagate, and diagonal corners receive no spread from diagonal chunks.
+  A 3×3 window is deferred until mesher optimization lands AND measured
+  headroom exists against the 110 ms/chunk budget (recent sustained runs
+  101.2–104.1 ms). Trap for future callers: `WindowLight::light_at` returns
+  FULL_SKY for positions outside the window.
 
 ## Target evolution (by ROADMAP phase)
 
