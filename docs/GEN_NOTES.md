@@ -93,25 +93,29 @@ Version") **[documented]**: "diamond and redstone in Y 1–15, lapis around Y 14
 below Y 32, iron below Y 64, coal everywhere below Y 128." Beta-era veins were random
 per-chunk blobs **[community]**.
 
-Our mapping to Y −128..176 (bedrock at −128), relative to `SEA_LEVEL ≈ 24` **[proposed —
-tune in Phase 5 playtest]**:
+Our mapping to Y −128..176 (bedrock at −128), relative to `SEA_LEVEL = 0`
+(chosen in Phase 3 from the elevation histogram; the earlier `SEA_LEVEL ≈ 24`
+draft was superseded) — table reconciled with the implemented `ORE_TABLE`
+(`src/terrain/voxels.rs`), sizes as implemented blob diameters:
 
-| Ore | Band (Y) | Blobs/chunk | Blob size |
+| Ore | Band (Y) | Blobs/chunk | Implemented size |
 | --- | --- | --- | --- |
-| Coal | −128 .. SEA+24 | 8–14 | 6–20 |
-| Iron | −128 .. SEA | 5–9 | 4–12 |
-| Gold | −128 .. SEA−24 | 2–5 | 3–8 |
-| Lapis | −128 .. SEA−48 (peak ~−112) | 1–4 | 2–8 |
-| Diamond | −128 .. −112 (just above bedrock) | 1–4 | 2–8 |
+| Coal | −128 .. SEA+24 | 8–14 | Ø6–10 |
+| Iron | −128 .. SEA | 5–9 | Ø4–8 |
+| Gold | −128 .. SEA−24 | 2–5 | Ø4–6 |
+| Lapis | −128 .. SEA−48 | 1–4 | Ø2–6 |
+| Diamond | −128 .. SEA−112 | 1–4 | Ø2–4 |
 
 Replace stone/andesite only; allow air-exposed veins (visible ore = rewarding, beta-like).
 Redstone omitted (no redstone mechanics in scope).
 
 ## 7. Bedrock
 
-`WORLD_FLOOR` layer becomes a real `Bedrock` material, currently forced stone
-(audit §1) **[proposed]**. Breakable: open question #5 in PRODUCT.md. Optional MC-style
-noise fringe 0–3 layers above the floor **[proposed]**.
+`WORLD_FLOOR` layer is a real `Bedrock` material and is **unbreakable** —
+DECISIONS #5 (PRODUCT.md open question #5 answered: unbreakable floor layer at
+`WORLD_FLOOR`). Implemented in `fill_column`; `is_bedrock` guards both breaking
+and placement (consolidation Step 1.3). The optional MC-style noise fringe
+0–3 layers above the floor is not implemented **[proposed, deferred]**.
 
 ## 8. Lighting
 
@@ -173,3 +177,8 @@ See `docs/research/03-codebase-audit.md` for the full memo. Top items:
   post-1.8 classic, not literal 1.7.3; cave style kept as noise carving by decision.
 - Dec 2026: `SEA_LEVEL = 0` chosen from the elevation histogram (Phase 3 S1);
   ~26.5% ocean at seed 42, no base-height retuning needed.
+- Dec 2026 (consolidation Step 9): §6 mapping fixed to `SEA_LEVEL = 0` (the
+  `≈ 24` draft was superseded) and the ore table reconciled with the implemented
+  `ORE_TABLE` — recorded diameters: coal Ø6–10, iron Ø4–8, gold Ø4–6, lapis
+  Ø2–6, diamond Ø2–4. §7 bedrock is unbreakable per DECISIONS #5 (the noise
+  fringe stays deferred).
