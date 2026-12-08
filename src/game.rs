@@ -12,6 +12,10 @@ pub const DAY_LENGTH_SECONDS: f32 = 600.0;
 const EYE_HEIGHT: f32 = 1.7;
 const PLAYER_RADIUS: f32 = 0.28;
 const MAX_STEP_HEIGHT: f32 = 1.0;
+/// Step allowance while swimming: lets a player climb out of water onto
+/// beach-band land (heights up to SEA_LEVEL + 2) instead of being stuck at the
+/// shore (consolidation finding N2 / Step 3.3).
+const WATER_STEP_HEIGHT: f32 = 2.5;
 /// Small vertical padding on the walking collision AABB above the head.
 const COLLISION_MARGIN: f32 = 0.1;
 const GRAVITY: f32 = 24.0;
@@ -176,19 +180,24 @@ impl Game {
                 + right * strafe_input)
                 .normalize_or_zero();
             let speed_factor = if in_water { SWIM_SPEED_FACTOR } else { 1.0 };
+            // A swimming player gets a larger step allowance so they can climb
+            // out of water onto beach-band land instead of being stuck at the
+            // shore (consolidation finding N2 / Step 3.3).
+            let step_height = if in_water { WATER_STEP_HEIGHT } else { MAX_STEP_HEIGHT };
             let movement = horizontal * (4.0 * speed_factor * dt);
             if self.can_occupy(
                 self.position.x + movement.x,
                 self.position.z + movement.z,
                 feet_y,
+                step_height,
             ) {
                 self.position.x += movement.x;
                 self.position.z += movement.z;
             } else {
-                if self.can_occupy(self.position.x + movement.x, self.position.z, feet_y) {
+                if self.can_occupy(self.position.x + movement.x, self.position.z, feet_y, step_height) {
                     self.position.x += movement.x;
                 }
-                if self.can_occupy(self.position.x, self.position.z + movement.z, feet_y) {
+                if self.can_occupy(self.position.x, self.position.z + movement.z, feet_y, step_height) {
                     self.position.z += movement.z;
                 }
             }
@@ -209,7 +218,7 @@ impl Game {
             // the feet a fraction below the support each frame, which would push
             // a one-block step's top past the step limit and make the climb fail.
             let floor =
-                self.terrain.walk_support(self.position.x, self.position.z, feet_y, MAX_STEP_HEIGHT)
+                self.terrain.walk_support(self.position.x, self.position.z, feet_y, step_height)
                     + EYE_HEIGHT;
             if self.position.y <= floor {
                 self.position.y = floor;
@@ -238,9 +247,10 @@ impl Game {
     /// against actual solid voxels, not column tops, so caves and overhangs are
     /// walkable (consolidation finding N1 / Step 3.2). A solid cell blocks only
     /// when its top is above the step limit (so it cannot be auto-stepped) and
-    /// it is not above the head; liquids and air never block.
-    fn can_occupy(&self, x: f32, z: f32, feet_y: f32) -> bool {
-        let step_limit = feet_y + MAX_STEP_HEIGHT;
+    /// it is not above the head; liquids and air never block. `step_height` is
+    /// the land step or the larger water step while swimming (Step 3.3).
+    fn can_occupy(&self, x: f32, z: f32, feet_y: f32, step_height: f32) -> bool {
+        let step_limit = feet_y + step_height;
         let head = feet_y + EYE_HEIGHT;
         let min_bx = (x - PLAYER_RADIUS).floor() as i32;
         let max_bx = (x + PLAYER_RADIUS).floor() as i32;
@@ -658,6 +668,70 @@ mod tests {
             game.position.z < 32.5,
             "water should not block movement; got z={}",
             game.position.z
+        );
+    }
+
+    // --- Water exit (consolidation Step 3.3 / finding N2) ---
+
+    /// A cleared chunk shaped as a pool beside a shore column: a stone bed at
+    /// y=-10, water filling y in -9..=0 for x < 32, and sand for x >= 32 up to
+    /// `shore_top` (the shore's topmost sand block). The player starts in the
+    /// pool near the shore, facing it, holding Space + W.
+    fn pool_and_shore(shore_top: i32) -> Game {
+        let mut game = cleared_game();
+        let voxels = game.terrain.chunk_voxels(0, 0);
+        for x in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                voxels.set(x, -10, z, Material::Stone as u8);
+                if x < 32 {
+                    for y in -9..=0 {
+                        voxels.set(x, y, z, Material::Water as u8);
+                    }
+                } else {
+                    for y in -9..=shore_top {
+                        voxels.set(x, y, z, Material::Sand as u8);
+                    }
+                }
+            }
+        }
+        game.walking = true;
+        game.position = Vec3::new(30.5, 1.2, 32.5); // feet at -0.5, in the pool
+        game.yaw = 90.0; // W swims toward +x, the shore
+        game.pitch = 0.0;
+        game.keys.insert(KeyCode::Space);
+        game.keys.insert(KeyCode::KeyW);
+        game
+    }
+
+    #[test]
+    fn swimmer_climbs_out_onto_a_beach() {
+        let mut game = pool_and_shore(2); // shore top face at 3
+        for _ in 0..300 {
+            game.update(0.05);
+        }
+        assert!(
+            game.position.x > 32.0,
+            "player should reach the shore; got x={}",
+            game.position.x
+        );
+        assert!(
+            (game.position.y - (3.0 + EYE_HEIGHT)).abs() < 0.3,
+            "player should stand on the shore top; got y={}",
+            game.position.y
+        );
+    }
+
+    #[test]
+    fn a_deep_water_cliff_stays_unclimbable() {
+        let mut game = pool_and_shore(4); // cliff top face at 5, 4 above the pool
+        for _ in 0..300 {
+            game.update(0.05);
+        }
+        // The player cannot scale a 4-block cliff; they stay in the water.
+        assert!(
+            game.position.y < 4.0 + EYE_HEIGHT,
+            "a 4-block cliff should be unclimbable; got y={}",
+            game.position.y
         );
     }
 }

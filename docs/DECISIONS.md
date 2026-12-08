@@ -72,3 +72,11 @@ below is recorded here and can be vetoed at any time.
     finding N4), while species selection still follows the moisture/meadow rules
     of `column_at`. The plant base uses the real surface y, not the noise column
     height.
+
+15. **Water-exit step allowance.** A swimming player gets a larger step
+    allowance — `WATER_STEP_HEIGHT` = 2.5 versus the 1.0 land step — applied to
+    both horizontal collision and the floor query, so they can climb out of water
+    onto beach-band land (heights up to `SEA_LEVEL + 2`) instead of being stuck at
+    the shore (consolidation finding N2). A 4+ block cliff beside deep water stays
+    unclimbable. The swim constants themselves (gravity, velocity, sink speed) are
+    unchanged.
