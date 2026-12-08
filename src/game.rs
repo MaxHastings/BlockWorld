@@ -734,4 +734,97 @@ mod tests {
             game.position.y
         );
     }
+
+    // --- Swim-physics invariants (consolidation Step 3.4 / finding g) ---
+    // Tests only; the swim constants themselves are unchanged.
+
+    /// A game in a deep water column: a stone bed at y=-30 and water filling
+    /// y in -29..=water_top, with the player placed at `feet_y`.
+    fn deep_pool(feet_y: f32, water_top: i32) -> Game {
+        let mut game = cleared_game();
+        let voxels = game.terrain.chunk_voxels(0, 0);
+        for x in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                voxels.set(x, -30, z, Material::Stone as u8);
+                for y in -29..=water_top {
+                    voxels.set(x, y, z, Material::Water as u8);
+                }
+            }
+        }
+        game.walking = true;
+        game.position = Vec3::new(32.5, feet_y + EYE_HEIGHT, 32.5);
+        game
+    }
+
+    #[test]
+    fn swim_up_speed_is_bounded_by_swim_velocity() {
+        let mut game = deep_pool(-10.0, 20);
+        game.keys.insert(KeyCode::Space);
+        let before = game.position.y;
+        game.update(0.05);
+        let rise = game.position.y - before;
+        assert!(rise > 0.0, "player should rise while swimming up");
+        assert!(
+            rise <= SWIM_VELOCITY * 0.05 + 0.001,
+            "swim-up rise {rise} exceeds SWIM_VELOCITY * dt"
+        );
+    }
+
+    #[test]
+    fn sink_speed_is_clamped_at_sink_speed() {
+        let mut game = deep_pool(-10.0, 20);
+        // Sink until the vertical velocity reaches the clamp.
+        for _ in 0..60 {
+            game.update(0.05);
+        }
+        let before = game.position.y;
+        game.update(0.05);
+        let sink = before - game.position.y;
+        assert!(sink > 0.0, "player should sink");
+        assert!(
+            sink <= SINK_SPEED * 0.05 + 0.001,
+            "sink rate {sink} exceeds SINK_SPEED * dt"
+        );
+    }
+
+    #[test]
+    fn player_never_sinks_through_the_floor() {
+        let mut game = cleared_game();
+        solid_layer(&mut game, 10); // bed
+        let voxels = game.terrain.chunk_voxels(0, 0);
+        for x in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                voxels.set(x, 11, z, Material::Water as u8); // shallow water over the bed
+            }
+        }
+        game.walking = true;
+        game.position = Vec3::new(32.5, 12.7, 32.5); // feet at 11, in shallow water
+        for _ in 0..200 {
+            game.update(0.05);
+        }
+        assert!(
+            game.position.y >= 12.7 - 0.1,
+            "player sank through the floor; got y={}",
+            game.position.y
+        );
+    }
+
+    #[test]
+    fn surface_bobbing_is_stable_over_100_seconds() {
+        // Waterline at y=1 (water fills y <= 0); the player starts just below it.
+        let mut game = deep_pool(-0.5, 0);
+        game.keys.insert(KeyCode::Space);
+        let mut min_y = f32::MAX;
+        let mut max_y = f32::MIN;
+        for _ in 0..2000 {
+            game.update(0.05);
+            min_y = min_y.min(game.position.y);
+            max_y = max_y.max(game.position.y);
+        }
+        // The player bobs around the surface (waterline y=1, eyes ~2.7). They
+        // must not sink toward the bed (-30) or fly away: bounded bobbing.
+        assert!(max_y - min_y < 5.0, "bobbing unstable; range {}", max_y - min_y);
+        assert!(min_y > -5.0, "player sank too deep; min_y={}", min_y);
+        assert!(max_y < 10.0, "player flew too high; max_y={}", max_y);
+    }
 }
