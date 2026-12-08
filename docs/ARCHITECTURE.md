@@ -33,7 +33,8 @@ src/
 ## Data flow
 
 - **Generation:** seed → `column_at` (noise + classifier) → `ChunkVoxels` fill
-  (surface rules → caves → ores → trees → water) → mesher worker (persistent
+  (surface rules → cavern noise + carver-worm networks → ravines → surface
+  entrances → ores → trees → water) → mesher worker (persistent
   `Terrain` cache; `edits_near` re-applies boundary edits; mesh-time light over
   the five-chunk window) → `ChunkMesh` (opaque/cutout terrain, water, and plant
   buffers) → GPU buffers
@@ -123,3 +124,9 @@ Template: `docs/adr/TEMPLATE.md`.
   synchronous `ensure_area_around` generation in `Game::update` is gone. Vertex
   lost its dead `block_x/y/z` fields (Step 3, stride 56 → 44). See DECISIONS
   #19-#23.
+- Dec 2026 (cave-system redesign S2–S6): the generation data-flow line gains the
+  cave-system stages — cavern noise + carver-worm networks → ravines → surface
+  entrances (all pure per-chunk passes; order-independent, golden-hash guarded).
+  The mesher gained the S4a column-span scan (mesh-identical, budget headroom).
+  Voxel core, persistence format, and the light engine algorithm are unchanged
+  (spec non-goals). See `docs/design/cave-system.md` and DECISIONS #29–#31.

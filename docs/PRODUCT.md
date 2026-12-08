@@ -30,7 +30,8 @@ Seeded — confirm, cut, or reword:
   hotbar, targeted-block highlight (now a real wireframe), placement guards
   (bedrock, self-entombment)
 - Terrain: staged generation — biome-classified columns, sea-level oceans/lakes
-  with sandy beaches, 3D-noise caves, depth-banded ores, per-biome breakable
+  with sandy beaches, cavern-noise caves + carver-worm networks with surface
+  entrances (+ rare owner-gated ravines), depth-banded ores, per-biome breakable
   trees (oak/birch/spruce), voxel-gated ground plants
 - Light engine: mesh-time skylight + torch block light; dark caves, lit surfaces,
   break particles carrying the light of the broken cell
@@ -49,6 +50,13 @@ Seeded — confirm, cut, or reword:
   pre-rebuild state to the consolidated build — biomes, oceans/beaches, caves,
   ores, water, the light engine, persistence, and the real highlight wireframe
   replace the old gaps list; known limits cross-reference DECISIONS.md.
+- Dec 2026 (cave-system redesign S2–S6): "What the game is today" cave line
+  updated — the 3D-noise caves are now cavern-noise rooms + deterministic
+  carver-worm networks with surface entrance openings (+ rare owner-gated
+  ravines, pending the owner playtest verdict). The Discovery pillar ("walking
+  into a cave") now has a headless walk-in scenario on the owner seed
+  (`real_terrain_walk_into_cave_from_entrance`). See
+  `docs/design/cave-system.md` and DECISIONS #29–#31.
 
 ## Planned feature areas
 

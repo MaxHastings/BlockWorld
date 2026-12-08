@@ -73,18 +73,57 @@ deeper **[proposed]**. This supersedes the old "terrain look identical" constrai
   caves; large cheese caves documented since pre-Classic on minecraft.wiki); tunnel/
   worm variants exist in clone implementations (Caveworm: simplex worms; CIS 460:
   Perlin-worm walks) **[community + documented sources]**.
-- Our approach **[proposed]**: two systems carved in `generate_chunk` post-pass:
-  1. Caverns: 3D simplex noise, carve where noise > threshold T1.
-  2. Tunnels: second 3D noise band (|noise2| < T2); worm walks deferred.
-- Constraints: carve only below `column height − 3` (keep surface crust); stop at
-  bedrock; target ~5–8% underground porosity; thresholds tuned in Phase 4 playtest.
-- Note (verification, DECISIONS.md #10): literal 1.7.3 caves were carver/worm
-  random-walk tunnels; noise "cheese" caves are a 1.17+ feature. We keep noise
-  carving because it is per-chunk deterministic and fits the worker pipeline; the
-  feel target is classic-post-1.8.
-- Cost: +20–50 ms/chunk carving, +15–40% faces in carved regions **[estimate: audit]**.
-  Mitigation: mesher currently scans all 304 y-layers per column — precompute per-column
-  solid spans and scan only those (big win independent of caves) **[proposed, audit §5]**.
+- Implemented approach (cave-system redesign, `docs/design/cave-system.md`, S2–S5 —
+  supersedes the two-system proposal below; DECISIONS #10 feel target stands):
+  1. **Cavern noise rooms** — the volume backbone: Perlin `cave_cavern_noise` >
+     `CAVERN_THRESHOLD` on the 2-voxel lattice with trilinear interpolation
+     (mechanism unchanged since Phase 4; threshold retuned 0.53 → **0.47** at S2).
+  2. **Carver-worm networks** (S2) — deterministic region-seeded walks replacing
+     the former tunnel noise band (`TUNNEL_THRESHOLD` deleted): 4×4-chunk cave
+     regions, `CARVERS_PER_REGION` = 32 × per-biome density (plains/forest/taiga/
+     desert/mountains = 0.7/1.0/1.0/0.6/1.5, owner-tunable), trunk 85–112 steps,
+     `BRANCH_CHANCE_PER_STEP` = 0.08 (branches 40–70 steps, exactly one branch
+     level), `MAX_WALK_STEPS` = 200 total per system (the envelope bound),
+     flattened spheroid carve (horizontal radius 2, vertical radius 1–2),
+     `SHALLOW_CARVER_FRACTION` = 0.6 (start depth 3–7) / deep 0.4 (start 6–20).
+  3. **Surface entrances** (S3) — one deterministic two-phase pure entrance pass
+     per chunk: candidates = columns with a carved cell at depth ≤
+     `CAVE_BREACH_DEPTH` (tuned 6 → **12** at S3); greedy thinning at
+     `ENTRANCE_MIN_SPACING` = **6** (Chebyshev radius, owner-tunable); apply =
+     clear from the column's shallowest carved cell up to and including the
+     surface block. Two-sided band gate (probe `--gate-entrances`): ≤ 1 opening
+     per 64 columns AND ≥ 1 opening per 4×4-chunk region tile in ≥ 60% of tiles.
+  4. **Ravines** (S5, owner-gated at playtest) — rare curved surface cuts per
+     8×8-chunk region (512×512 blocks): `RAVINE_CHANCE_PER_8x8_REGION` = 25%
+     (owner-tunable; 0 = off, code stays gated), `RAVINE_WIDTH` 5–15,
+     `RAVINE_DEPTH` 40–80, path length 60–140 steps (free choice, recorded),
+     land only, region-confined; the cut intersects cave air along its length so
+     the bottom connects to (or seeds) the cave network.
+- Constraints honored: carve ceiling `height − 3` at all times during the carve
+  pass (the S2 sealed state); entrances/ravines replace the surface block at
+  `y == height`, never above it; bedrock floor intact; static water never enters
+  caves (no aquifer — sub-sea caves stay dry sealed pockets, beta-faithful).
+- Measured state at S3–S5 (owner window, seed 2644525440): porosity 7.60%
+  crust-bound / 7.47% surface-bound (design target 4–8%; standing test guard
+  3–12%); depth-8 columns 16.2% (≥ 16% non-regression); pockets 0.23% (≤ 5%);
+  entrances 232 per 192×192 window (0.629%, cap 1.562%); reachability 13.83% —
+  itemized concession on the owner window (DECISIONS #31, owner accept/reject;
+  seed 42 15.70% / seed 987654 29.68% meet the ≥ 15% target).
+- Cost (measured, S5): voxel worker 17.0 ms/chunk; mesher sustained 94.9 ms/chunk
+  after the S4a column-span scan. Both ≤ 110 ms budgets (`docs/TECHNICAL.md`).
+- Mitigation **landed** (S4a): the mesher scans per-column solid spans instead of
+  all y-layers — interior cells with all-solid horizontal neighbors emit nothing
+  and are skipped. Mesh-identical (face counts unchanged); the pre-redesign
+  estimate below is superseded by the measurement above.
+- Historical proposal (pre-redesign, kept for context): two systems carved in
+  `generate_chunk` post-pass — caverns (noise > T1) + tunnels (second 3D noise
+  band, |noise2| < T2); worm walks were deferred. Superseded by the carver-worm
+  networks + entrance pass above (the tunnel band was deleted at S2).
+- Historical cost estimate (pre-redesign, **[estimate: audit]**, superseded by
+  measurement): +20–50 ms/chunk carving, +15–40% faces in carved regions. The
+  measured outcome differed: deleting the thin tunnel sheets removed more faces
+  than the worm corridors added (owner-window terrain verts −58.7% at S2; the
+  S3 entrances added +1.1% back).
 
 ## 6. Ores
 
@@ -181,4 +220,14 @@ See `docs/research/03-codebase-audit.md` for the full memo. Top items:
   `≈ 24` draft was superseded) and the ore table reconciled with the implemented
   `ORE_TABLE` — recorded diameters: coal Ø6–10, iron Ø4–8, gold Ø4–6, lapis
   Ø2–6, diamond Ø2–4. §7 bedrock is unbreakable per DECISIONS #5 (the noise
-  fringe stays deferred).
+  fringe stays deferred).- Dec 2026 (cave-system redesign S2–S6): §5 rewritten from the two-system
+  proposal to the implemented model — cavern noise rooms (threshold retuned
+  0.53 → 0.47 at S2) + carver-worm networks (S2, replacing the deleted tunnel
+  noise band) + surface entrance pass (S3, `CAVE_BREACH_DEPTH` tuned 6 → 12,
+  `ENTRANCE_MIN_SPACING` = 6) + owner-gated ravines (S5, chance 25% per 8×8
+  region, width 5–15, depth 40–80, path 60–140). Chosen constants recorded per
+  the spec §8 S6 task; measured state + perf recorded; the GEN_NOTES §5 mesher
+  span-scan mitigation LANDED at S4a (mesh-identical). Reachability concession
+  on the owner window itemized in DECISIONS #31 (owner accept/reject at
+  playtest). The pre-redesign proposal and cost estimate are kept as historical
+  context; DECISIONS #10 (post-1.8 classic feel) stands.

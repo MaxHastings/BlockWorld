@@ -1540,3 +1540,60 @@ measured 0) — corrected (§1.2).
     no silent zeroing).
   - Ravine look/rarity — accept/reject.
   Automated gates green at this commit — pending owner verification.
+- 2026-12-08 (executor, S6): docs, sign-off. GEN_NOTES §5 rewritten from the
+  two-system proposal to the implemented model with the chosen constants
+  recorded (CAVERN_THRESHOLD 0.47; CARVERS_PER_REGION 32 + biome densities
+  0.7/1.0/1.0/0.6/1.5; TRUNK 85–112; BRANCH_CHANCE 0.08; BRANCH_STEPS 40–70;
+  MAX_WALK_STEPS 200; radii 2 / 1–2; SHALLOW_CARVER_FRACTION 0.6;
+  CAVE_BREACH_DEPTH 12; ENTRANCE_MIN_SPACING 6; RAVINE_CHANCE 25% per 8×8
+  region, width 5–15, depth 40–80, path 60–140) + measured state + perf; the
+  §5 mesher span-scan mitigation recorded as LANDED (S4a). ROADMAP current-state
+  (generation pipeline + worker perf), README (cave description), PRODUCT.md
+  ("what the game is today" cave line + change-log entry), ARCHITECTURE.md
+  (generation data-flow line + change-log entry) updated to match reality.
+  QA.md coverage-table diff against the checklist is the handover artifact —
+  carried in this run's final report (two-column headless/owner table, every
+  QA.md checklist item mapped).
+  BUGS.md dispositions for every touched item: BUG-015 RESTATED at S4a — its
+  gate condition ("mesher optimization lands AND measured headroom exists") is
+  now met (S4a landed; 12.3–18.8 ms headroom); the 3×3 window is UNBLOCKED but
+  NOT implemented here (9-chunk light window has its own cost; future-cycle
+  decision) — still open, not silently un-deferred. BUG-016 — no suite-test
+  flake recurrence this run (the S3 development failures were deterministic
+  test-logic bugs fixed before commit, not wall-clock flakes); the load-sensitive
+  MESHER benchmark outliers are ledgered separately as BUG-019. BUG-017 — the
+  trees.rs stamp/fill_leaves allow site (a fifth, previously undocumented site)
+  was REMOVED by the S3 refactor (Species struct + StampCtx methods); the four
+  documented sites are unchanged, disposition open. BUG-018 — fixed (S0, commit
+  680c571). BUG-019 — fixed (S4a; residual load-spike note recorded).
+  Golden hashes (§7.5): NOT re-baselined here — the guard is verified re-pointed
+  with its DECISIONS citations (#29 at S2, #30 at S3 under the #29 citation)
+  and no later slice left it drifted (the guard is green in the suite at this
+  commit; the S4/S4a/S5 slices did not change generation in the guard chunks —
+  S5 ravines are region-confined and the seed-42 guard region (0,0) rolled no
+  ravine).
+  Docs-coherence mechanical grep (§8 S6 acceptance): `TUNNEL_THRESHOLD` has NO
+  dangling references — the remaining mentions are intentional: the spec's own
+  historical/diagnosis text (§1/§3.2/§12/change log) and the probe's legacy
+  diagnostic constant (`examples/cave_probe.rs`, commented "Not a generation
+  constant" — kept so pre-redesign baseline attribution stays comparable). The
+  generation code (src/) carries zero references.
+  OWNER VERDICT: PENDING — "done" for the cave redesign requires a recorded
+  OWNER_FEEDBACK entry (date, build, verdict, defects); the owner playtest is
+  the gate, not the terminal (M1). The itemized owner accept/reject list for
+  the playtest: (1) cave style (worm-tunnel + cavern rooms vs noise-cheese —
+  supersedes the DECISIONS #10 cheese default); (2) per-biome density
+  multipliers; (3) entrance frequency at the measured density; (4) walk into a
+  cave from the surface; (5) entrance light shafts at noon + dim interiors
+  (FLOOR_LEVEL re-confirm, DECISIONS #21); (6) the owner's old dig site — §4.6
+  cases (a)/(b)/(c); (7) REACHABILITY concession (DECISIONS #31 — owner window
+  13.83% vs 15% target; cross-checks pass); (8) dry sub-sea caves vs flooded
+  alternative (default dry); (9) ore visible on cave walls (measured exposure:
+  coal 2.5% / iron 2.7% / gold 3.0% / lapis 0.0% / diamond 2.0%); (10) ravine
+  rarity/viewing-window (owner window ~3.5% ravine probability — fly to a
+  probe-reported region or raise the chance) + ravine presence frequency +
+  ravine look.
+  CI output at this commit: fmt --check exit 0; clippy --locked --all-targets
+  -D warnings exit 0; build --release warning-free (third-party `block`
+  future-incompat notice exempt); test --release 149 passed, 0 failed, 2
+  ignored. Automated gates green — pending owner verification.

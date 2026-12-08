@@ -35,9 +35,12 @@ All phases 0–7 are complete, plus the consolidation pass
 - 64×64 chunks, Y −128..176, per-chunk `ChunkVoxels` (u8 material IDs);
   generation is deterministic per seed and guarded by golden chunk hashes
 - Staged generation: column classifier → sea-level-aware surface rules
-  (sandy ocean floors, beach bands) → 3D-noise caves → depth-banded ores →
-  per-biome breakable trees (none below sea level or in beach bands) → water
-  fill; vegetation is voxel-gated (no plants over digs, placed blocks, or ocean)
+  (sandy ocean floors, beach bands) → cavern-noise caves + deterministic
+  carver-worm networks + surface entrance openings (+ rare owner-gated ravines;
+  cave-system redesign `docs/design/cave-system.md`, pending owner playtest) →
+  depth-banded ores → per-biome breakable trees (none below sea level or in
+  beach bands) → water fill; vegetation is voxel-gated (no plants over digs,
+  placed blocks, ocean, or entrance openings)
 - Block registry with face classes (solid/liquid/cutout/plant), water
   translucent pass, unbreakable bedrock floor, ores, sand/gravel
 - Light engine: mesh-time skylight + torch block light over the mesher's
@@ -50,7 +53,9 @@ All phases 0–7 are complete, plus the consolidation pass
 - Persistence: versioned edit log (`world.bwv`) saved on quit, backup before
   seed switches, material-id validation on load
 - 10-slot hotbar, held-block icon, day/night + shadows, viewpoints, seeds,
-  profiling; worker perf ~101–106 ms/chunk (budget in `docs/TECHNICAL.md`)
+  profiling; worker perf: mesher ~95 ms/chunk sustained (after the S4a
+  column-span scan), voxel generation ~17 ms/chunk (budget in
+  `docs/TECHNICAL.md`)
 
 Known limits (see `docs/DECISIONS.md` and `docs/ARCHITECTURE.md` invariants):
 static water cannot be removed (#16); light-window truncations for distant
