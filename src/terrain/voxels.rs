@@ -878,6 +878,9 @@ fn ravine_pass(
         for lx in lx0..=lx1 {
             for lz in lz0..=lz1 {
                 let col_height = heights[(lx * CHUNK_SIZE + lz) as usize];
+                if col_height < SEA_LEVEL {
+                    continue;
+                }
                 let bottom = (col_height - plan.depth).max(WORLD_FLOOR + 1);
                 for y in bottom..=col_height {
                     if voxels.get(lx, y, lz) != AIR {
@@ -1031,6 +1034,32 @@ fn place_blob(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ravine_footprint_does_not_cut_submerged_columns() {
+        let terrain = Terrain::with_seed(2644525440);
+        let (rx, rz) = (5, 0);
+        let plan = ravine_plan(&terrain, rx, rz).expect("fixture has a ravine");
+        let (px, pz) = plan.path[0];
+        let (cx, cz) = (px.div_euclid(CHUNK_SIZE), pz.div_euclid(CHUNK_SIZE));
+        let x = px.rem_euclid(CHUNK_SIZE);
+        let z = pz.rem_euclid(CHUNK_SIZE);
+        let neighboring_x = if x + 1 < CHUNK_SIZE { x + 1 } else { x - 1 };
+        let sea_floor = SEA_LEVEL - 1;
+        let mut heights = [sea_floor; (CHUNK_SIZE * CHUNK_SIZE) as usize];
+        heights[(x * CHUNK_SIZE + z) as usize] = SEA_LEVEL;
+        let mut voxels = ChunkVoxels::new();
+        voxels.set(x, SEA_LEVEL, z, Material::Stone as u8);
+        voxels.set(neighboring_x, sea_floor, z, Material::Sand as u8);
+
+        ravine_pass(&mut voxels, &terrain, cx, cz, &heights);
+
+        assert_eq!(voxels.get(x, SEA_LEVEL, z), AIR);
+        assert_eq!(
+            voxels.get(neighboring_x, sea_floor, z),
+            Material::Sand as u8
+        );
+    }
 
     #[test]
     fn new_chunk_is_all_air() {

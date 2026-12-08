@@ -144,7 +144,7 @@ impl Game {
             self.day_seconds = (self.day_seconds + seconds.max(0.0)) % DAY_LENGTH_SECONDS;
             self.sky_seconds += seconds.max(0.0);
         }
-        let dt = seconds.min(0.05);
+        let dt = seconds.clamp(0.0, 0.05);
         // Voxel streaming replaces the synchronous ensure_area_around (master
         // plan Step 1): drain completed chunks — the edit map is replayed at
         // insert — then request the nearest missing chunk of the radius-1
@@ -176,15 +176,11 @@ impl Game {
 
         if self.walking {
             let feet_y = self.position.y - EYE_HEIGHT;
-            let in_water = self.terrain.is_liquid(
-                self.position.x as i32,
-                feet_y as i32,
-                self.position.z as i32,
-            ) || self.terrain.is_liquid(
-                self.position.x as i32,
-                self.position.y as i32,
-                self.position.z as i32,
-            );
+            let cell = self.position.floor().as_ivec3();
+            let in_water = self.camera_in_water()
+                || self
+                    .terrain
+                    .is_liquid(cell.x, feet_y.floor() as i32, cell.z);
             let horizontal = (Vec3::new(forward.x, 0.0, forward.z) * forward_input
                 + right * strafe_input)
                 .normalize_or_zero();
@@ -198,31 +194,10 @@ impl Game {
                 MAX_STEP_HEIGHT
             };
             let movement = horizontal * (4.0 * speed_factor * dt);
-            if self.can_occupy(
-                self.position.x + movement.x,
-                self.position.z + movement.z,
-                feet_y,
-                step_height,
-            ) {
-                self.position.x += movement.x;
-                self.position.z += movement.z;
-            } else {
-                if self.can_occupy(
-                    self.position.x + movement.x,
-                    self.position.z,
-                    feet_y,
-                    step_height,
-                ) {
-                    self.position.x += movement.x;
-                }
-                if self.can_occupy(
-                    self.position.x,
-                    self.position.z + movement.z,
-                    feet_y,
-                    step_height,
-                ) {
-                    self.position.z += movement.z;
-                }
+            let step_limit = feet_y + step_height + crate::terrain::STEP_EPSILON;
+            if !self.try_walk(movement.x, movement.z, step_limit) {
+                self.try_walk(movement.x, 0.0, step_limit);
+                self.try_walk(0.0, movement.z, step_limit);
             }
 
             if in_water {
@@ -234,22 +209,27 @@ impl Game {
             } else {
                 self.vertical_velocity -= GRAVITY * dt;
             }
-            self.position.y += self.vertical_velocity * dt;
-            // Floor is the support below the feet (within step height), not the
-            // column top, so caves and overhangs don't teleport the player up.
-            // The feet level is the pre-gravity one captured above: gravity drops
-            // the feet a fraction below the support each frame, which would push
-            // a one-block step's top past the step limit and make the climb fail.
-            let floor =
-                self.terrain
-                    .walk_support(self.position.x, self.position.z, feet_y, step_height)
-                    + EYE_HEIGHT;
-            if self.position.y <= floor {
-                self.position.y = floor;
-                self.vertical_velocity = 0.0;
-                self.grounded = true;
+            let travel = self.vertical_velocity * dt;
+            self.grounded = false;
+            if travel > 0.0 {
+                let ceiling = self.headroom_at(self.position.x, self.position.z, travel);
+                self.position.y += ceiling;
+                if ceiling < travel {
+                    self.vertical_velocity = 0.0;
+                }
             } else {
-                self.grounded = false;
+                let feet = self.position.y - EYE_HEIGHT;
+                let floor = self.support_at(
+                    self.position.x,
+                    self.position.z,
+                    feet + crate::terrain::STEP_EPSILON,
+                ) + EYE_HEIGHT;
+                self.position.y += travel;
+                if self.position.y <= floor {
+                    self.position.y = floor;
+                    self.vertical_velocity = 0.0;
+                    self.grounded = true;
+                }
             }
         } else {
             let speed = if self.keys.contains(&KeyCode::ShiftLeft) {
@@ -266,62 +246,68 @@ impl Game {
         (self.keys.contains(&positive) as i32 - self.keys.contains(&negative) as i32) as f32
     }
 
-    /// Whether the player's body (horizontal radius `PLAYER_RADIUS`, vertical
-    /// `feet_y .. feet_y + EYE_HEIGHT`) can occupy the destination. Collides
-    /// against actual solid voxels, not column tops, so caves and overhangs are
-    /// walkable (consolidation finding N1 / Step 3.2). Liquids and air never
-    /// block. `step_height` is the land step or the larger water step while
-    /// swimming (Step 3.3).
-    ///
-    /// Candidate-lift model (master plan Step 2a / finding D2): compute the
-    /// candidate lift at the destination — the highest support across all
-    /// destination columns, capped by the step limit (a tall column's
-    /// over-limit top is never used) — then check the destination body at the
-    /// lifted feet level for solid intersection; block if it intersects. This
-    /// climbs 1-block steps at every height (the epsilon-stuck fix), blocks
-    /// entry into a sheer cliff (the player stays in the water instead of being
-    /// embedded), and still climbs a 2-block beach (the lift lands on the beach
-    /// top with headroom).
-    fn can_occupy(&self, x: f32, z: f32, feet_y: f32, step_height: f32) -> bool {
-        let step_limit = feet_y + step_height + crate::terrain::STEP_EPSILON;
-        let min_bx = (x - PLAYER_RADIUS).floor() as i32;
-        let max_bx = (x + PLAYER_RADIUS).floor() as i32;
-        let min_bz = (z - PLAYER_RADIUS).floor() as i32;
-        let max_bz = (z + PLAYER_RADIUS).floor() as i32;
-
-        // Candidate lift: max support across all destination columns, never
-        // below the current feet (a step only lifts; drops are walk_support's).
-        let mut lift = feet_y;
-        for bx in min_bx..=max_bx {
-            for bz in min_bz..=max_bz {
-                lift = lift.max(self.terrain.column_support(bx, bz, step_limit));
-            }
+    fn try_walk(&mut self, dx: f32, dz: f32, step_limit: f32) -> bool {
+        if dx == 0.0 && dz == 0.0 {
+            return true;
+        }
+        let x = self.position.x + dx;
+        let z = self.position.z + dz;
+        let feet = self.position.y - EYE_HEIGHT;
+        let lift = self.support_at(x, z, step_limit).max(feet);
+        let rise = lift - feet;
+        if rise > self.headroom_at(self.position.x, self.position.z, rise) {
+            return false;
         }
 
-        // Body check at the lifted feet level: any solid cell the lifted body
-        // would intersect blocks the move.
-        let head = lift + EYE_HEIGHT;
-        let min_by = lift.floor() as i32;
-        let max_by = (head + COLLISION_MARGIN).floor() as i32;
-        for bx in min_bx..=max_bx {
-            for bz in min_bz..=max_bz {
-                for by in min_by..=max_by {
-                    if self.terrain.is_solid(bx, by, bz) {
-                        return false;
-                    }
-                }
-            }
+        let min_y = (lift + crate::terrain::STEP_EPSILON).floor() as i32;
+        let max_y =
+            (lift + EYE_HEIGHT + COLLISION_MARGIN - crate::terrain::STEP_EPSILON).floor() as i32;
+        if Self::body_columns(x, z)
+            .any(|(bx, bz)| (min_y..=max_y).any(|by| self.terrain.is_solid(bx, by, bz)))
+        {
+            return false;
         }
+        self.position.x = x;
+        self.position.y += rise;
+        self.position.z = z;
         true
+    }
+
+    fn body_columns(x: f32, z: f32) -> impl Iterator<Item = (i32, i32)> {
+        let min_x = (x - PLAYER_RADIUS).floor() as i32;
+        let max_x = ((x + PLAYER_RADIUS).ceil() as i32).saturating_sub(1);
+        let min_z = (z - PLAYER_RADIUS).floor() as i32;
+        let max_z = ((z + PLAYER_RADIUS).ceil() as i32).saturating_sub(1);
+        (min_x..=max_x).flat_map(move |x| (min_z..=max_z).map(move |z| (x, z)))
+    }
+
+    fn support_at(&self, x: f32, z: f32, limit: f32) -> f32 {
+        Self::body_columns(x, z)
+            .map(|(bx, bz)| self.terrain.column_support(bx, bz, limit))
+            .fold(voxels::WORLD_FLOOR as f32, f32::max)
+    }
+
+    /// Sweep the head up to the requested height, stopping at the first solid
+    /// voxel over any part of the player's footprint.
+    fn headroom_at(&self, x: f32, z: f32, travel: f32) -> f32 {
+        if travel <= 0.0 {
+            return 0.0;
+        }
+        let head = self.position.y + COLLISION_MARGIN;
+        let first = (head + crate::terrain::STEP_EPSILON).floor() as i32;
+        let last = (head + travel).floor() as i32;
+        for y in first..=last {
+            if Self::body_columns(x, z).any(|(bx, bz)| self.terrain.is_solid(bx, y, bz)) {
+                return (y as f32 - head).max(0.0);
+            }
+        }
+        travel
     }
 
     /// Whether the camera is currently submerged.
     pub fn camera_in_water(&self) -> bool {
-        self.terrain.is_liquid(
-            self.position.x as i32,
-            self.position.y as i32,
-            self.position.z as i32,
-        )
+        let cell = self.position.floor().as_ivec3();
+        self.terrain.is_liquid(cell.x, cell.y, cell.z)
     }
 
     pub fn forward(&self) -> Vec3 {
@@ -334,85 +320,42 @@ impl Game {
         )
     }
 
-    /// Raycast from camera position in look direction, returns hit block
-    /// position and face normal. The normal comes from the block face the ray
-    /// crossed between successive samples (consolidation Step 6.1 / finding
-    /// N5): the changed axis plus the movement direction is the face, so
-    /// diagonal approaches yield a sane single-axis normal and placement can
-    /// never target the hit block itself.
+    /// Traverse voxel faces in order, including cells the ray only clips.
     pub fn raycast(&self, max_distance: f32) -> Option<(Vec3, Vec3)> {
-        let origin = self.position;
-        let direction = self.forward().normalize();
+        let origin = self.position.as_dvec3();
+        let direction = self.forward().as_dvec3().normalize();
+        let mut cell = origin.floor().as_ivec3();
+        let mut step = glam::IVec3::ZERO;
+        let mut next = glam::DVec3::splat(f64::INFINITY);
+        let stride = direction.abs().recip();
 
-        // Step along the ray in small increments. Blocks are 1.0 wide and each
-        // step moves at most 0.1 per axis, so no block is skipped.
-        let step_size = 0.1;
-        let steps = (max_distance / step_size) as i32;
-
-        let mut prev = (
-            origin.x.floor() as i32,
-            origin.y.floor() as i32,
-            origin.z.floor() as i32,
-        );
-
-        for i in 0..steps {
-            let t = i as f32 * step_size;
-            let point = origin + direction * t;
-            let cur = (
-                point.x.floor() as i32,
-                point.y.floor() as i32,
-                point.z.floor() as i32,
-            );
-
-            if cur != prev {
-                // The ray crossed a block face between samples: the face is
-                // the plane between prev and cur, and the normal points back
-                // along the movement. When one step clipped a corner and two
-                // axes changed, the latest crossing is the entry face.
-                let mut normal = Vec3::new(0.0, 0.0, 0.0);
-                let mut latest = f32::NEG_INFINITY;
-                for axis in 0..3 {
-                    let (delta, cur_c, origin_c, dir_c) = match axis {
-                        0 => (cur.0 - prev.0, cur.0, origin.x, direction.x),
-                        1 => (cur.1 - prev.1, cur.1, origin.y, direction.y),
-                        _ => (cur.2 - prev.2, cur.2, origin.z, direction.z),
-                    };
-                    if delta == 0 {
-                        continue; // axis did not change; no face crossed
-                    }
-                    // Moving positive crosses the plane at the cur-side edge;
-                    // moving negative crosses at the prev-side edge.
-                    let boundary = if delta > 0 {
-                        cur_c as f32
-                    } else {
-                        cur_c as f32 + 1.0
-                    };
-                    let crossing = (boundary - origin_c) / dir_c;
-                    if crossing > latest {
-                        latest = crossing;
-                        let sign = if delta > 0 { -1.0 } else { 1.0 };
-                        normal = match axis {
-                            0 => Vec3::new(sign, 0.0, 0.0),
-                            1 => Vec3::new(0.0, sign, 0.0),
-                            _ => Vec3::new(0.0, 0.0, sign),
-                        };
-                    }
-                }
-
-                if self.is_block_solid(cur.0, cur.1, cur.2) {
-                    return Some((Vec3::new(cur.0 as f32, cur.1 as f32, cur.2 as f32), normal));
-                }
+        for axis in 0..3 {
+            let component = direction[axis];
+            if component != 0.0 {
+                step[axis] = if component > 0.0 { 1 } else { -1 };
+                let boundary = f64::from(cell[axis]) + if component > 0.0 { 1.0 } else { 0.0 };
+                next[axis] = (boundary - origin[axis]) / component;
             }
-
-            prev = cur;
         }
 
-        None
-    }
-
-    /// Check if a block position is solid (queries voxel world).
-    fn is_block_solid(&self, x: i32, y: i32, z: i32) -> bool {
-        self.terrain.is_solid(x, y, z)
+        loop {
+            let distance = next.min_element();
+            if !distance.is_finite() || distance > f64::from(max_distance) {
+                return None;
+            }
+            let mut normal = Vec3::ZERO;
+            for axis in 0..3 {
+                if next[axis] == distance {
+                    cell[axis] += step[axis];
+                    next[axis] += stride[axis];
+                    normal = Vec3::ZERO;
+                    normal[axis] = -step[axis] as f32;
+                }
+            }
+            if voxels::is_solid_id(self.terrain.voxel_at(cell.x, cell.y, cell.z)) {
+                return Some((cell.as_vec3(), normal));
+            }
+        }
     }
 
     /// Whether a block may be placed at this voxel position. Placement is
@@ -421,7 +364,13 @@ impl Game {
     /// position, radius `PLAYER_RADIUS`), so placing can never overwrite
     /// bedrock or entomb the player.
     pub fn can_place_at(&self, x: i32, y: i32, z: i32) -> bool {
-        if voxels::is_bedrock(self.terrain.voxel_at(x, y, z)) {
+        if !(voxels::WORLD_FLOOR + 1..voxels::WORLD_CEIL).contains(&y)
+            || self
+                .terrain
+                .get_voxels(x.div_euclid(CHUNK_SIZE), z.div_euclid(CHUNK_SIZE))
+                .is_none()
+            || voxels::is_solid_id(self.terrain.voxel_at(x, y, z))
+        {
             return false;
         }
         let feet = self.position.y - EYE_HEIGHT;
@@ -480,14 +429,11 @@ mod tests {
         // Should be retrievable
         assert!(game.terrain.is_solid(10, 5, 10));
 
-        // Raycast should detect it if looking at it
-        game.position = Vec3::new(10.5, 6.0, 12.0);
-        game.yaw = 0.0;
-        game.pitch = -45.0;
-
-        let hit = game.raycast(10.0);
-        // Should hit something (terrain or the placed block)
-        assert!(hit.is_some());
+        game.position = Vec3::new(10.5, 5.5, 12.0);
+        assert_eq!(
+            game.raycast(10.0),
+            Some((Vec3::new(10.0, 5.0, 10.0), Vec3::Z))
+        );
     }
 
     #[test]
@@ -546,6 +492,38 @@ mod tests {
         game.position = Vec3::new(10.5, 50.0, 10.5);
         assert_eq!(game.terrain.voxel_at(40, 170, 40), voxels::AIR);
         assert!(game.can_place_at(40, 170, 40));
+    }
+
+    #[test]
+    fn placement_outside_voxel_height_cannot_poison_the_edit_log() {
+        let mut game = cleared_game();
+        let stone = Material::Stone as u8;
+        for y in [voxels::WORLD_FLOOR - 1, voxels::WORLD_CEIL] {
+            assert!(!game.can_place_at(1, y, 1));
+            game.terrain.set_voxel(1, y, 1, stone);
+        }
+        assert!(game.terrain.edit_log().is_empty());
+    }
+
+    #[test]
+    fn raycast_hits_a_cell_clipped_between_two_face_crossings() {
+        let mut game = cleared_game();
+        game.terrain.set_voxel(32, 30, 33, Material::Stone as u8);
+        game.terrain.set_voxel(32, 30, 32, Material::Stone as u8);
+        game.position = Vec3::new(33.02, 30.5, 33.05);
+        game.yaw = -45.0;
+        assert_eq!(
+            game.raycast(5.0),
+            Some((Vec3::new(32.0, 30.0, 33.0), Vec3::X))
+        );
+    }
+
+    #[test]
+    fn water_detection_floors_negative_coordinates() {
+        let mut game = Game::with_seed(42);
+        game.position = Vec3::new(-0.5, 100.5, -0.5);
+        game.terrain.set_voxel(-1, 100, -1, Material::Water as u8);
+        assert!(game.camera_in_water());
     }
 
     // --- Raycast face normals (consolidation Step 6.1 / finding N5) ---
@@ -702,19 +680,46 @@ mod tests {
 
     // --- Walking-physics floor scenarios (consolidation Step 3.1 / finding N1) ---
 
-    /// A game whose chunk (0, 0) is generated then cleared to air, so tests can
-    /// craft isolated floors, ceilings, and overhangs and see exactly what the
-    /// walking physics observes.
+    #[test]
+    fn a_jump_stops_at_a_low_ceiling() {
+        let mut game = cleared_game();
+        solid_layer(&mut game, 10);
+        solid_layer(&mut game, 13);
+        game.walking = true;
+        game.position = Vec3::new(10.5, 11.0 + EYE_HEIGHT, 10.5);
+        game.grounded = true;
+        game.key_pressed(KeyCode::Space);
+        for _ in 0..45 {
+            game.update(1.0 / 60.0);
+            assert!(game.position.y + COLLISION_MARGIN <= 13.0 + 1e-4);
+        }
+        assert!(game.grounded);
+    }
+
+    #[test]
+    fn a_step_lifts_the_player_when_the_footprint_reaches_its_edge() {
+        let mut game = cleared_game();
+        solid_layer(&mut game, 10);
+        game.walking = true;
+        game.position = Vec3::new(10.7, 11.0 + EYE_HEIGHT, 10.5);
+        game.terrain.set_voxel(11, 11, 10, Material::Stone as u8);
+        game.yaw = 90.0;
+        game.keys.insert(KeyCode::KeyW);
+
+        game.update(1.0 / 60.0);
+
+        assert!(
+            game.position.x < 11.0,
+            "the center has not reached the step"
+        );
+        assert!((game.position.y - EYE_HEIGHT - 12.0).abs() < 1e-4);
+    }
+
+    /// Use an empty resident chunk for isolated floors, ceilings, and walls.
     fn cleared_game() -> Game {
         let mut game = Game::with_seed(42);
-        let voxels = game.terrain.chunk_voxels(0, 0);
-        for x in 0..CHUNK_SIZE {
-            for z in 0..CHUNK_SIZE {
-                for y in voxels::WORLD_FLOOR..voxels::WORLD_CEIL {
-                    voxels.set(x, y, z, voxels::AIR);
-                }
-            }
-        }
+        game.terrain
+            .insert_generated(0, 0, voxels::ChunkVoxels::new());
         game
     }
 
@@ -1649,6 +1654,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "wall-clock benchmark, run standalone in release"]
     fn movement_sim_stall_budget_is_met_at_all_three_speeds() {
         // Master plan Step 1 acceptance 1 + 3. D1: the synchronous generator
         // froze 63-80 ms per crossing and 161-178 ms at cold spawn. Streaming
@@ -1694,12 +1700,9 @@ mod tests {
         for frame in 0..2000 {
             let feet_prev = game.position.y - EYE_HEIGHT;
             game.update(SIM_DT);
-            let support = game.terrain.walk_support(
-                game.position.x,
-                game.position.z,
-                feet_prev,
-                MAX_STEP_HEIGHT,
-            );
+            let support =
+                game.terrain
+                    .walk_support(game.position.x, game.position.z, feet_prev, 0.0);
             assert!(
                 game.position.y + 0.001 >= support + EYE_HEIGHT,
                 "frame {frame}: feet fell through the support at ({:.1}, {:.1}); y={} support={}",
@@ -1856,6 +1859,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "wall-clock benchmark, run standalone in release"]
     fn paced_flight_sim_keeps_frames_cheap_while_the_worker_inserts() {
         // Real-time-paced shift-flight: proves the main-thread insert path
         // (drain → edit replay → cache) stays ≤ 10 ms while the worker is

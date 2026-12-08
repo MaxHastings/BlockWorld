@@ -3,7 +3,9 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::game::Game;
 use crate::terrain::material::Material;
@@ -38,7 +40,8 @@ impl World {
         for ((x, y, z), material) in edits {
             contents.push_str(&format!("edit {x} {y} {z} {material}\n"));
         }
-        fs::write(path, contents).map_err(|error| error.to_string())
+        write_atomic(path, contents.as_bytes())
+            .map_err(|error| format!("Cannot save {}: {error}", path.display()))
     }
 
     /// The rotating backup path for a world file: `world.bwv` → `world.bak.bwv`.
@@ -55,42 +58,33 @@ impl World {
         self.save(&Self::backup_path(path))
     }
 
-    /// Save this world to `path`, first rotating the existing file into the
-    /// backup when it holds a different seed. Quit-saves use this so a seed
-    /// switch never silently destroys the previous persisted world.
-    pub fn save_with_backup(&self, path: &Path) -> Result<(), String> {
-        Self::rotate_aside(path, self.seed)?;
-        self.save(path)
-    }
-
-    /// Rotate the world persisted at `path` into the backup file when it holds
-    /// a seed other than `next_seed` — the session is about to run a different
-    /// world whose save would overwrite the file. A missing or malformed world
-    /// file has nothing safely to preserve: no backup, no error. Skips when the
-    /// backup already holds a world with the same seed as `path` (it was
-    /// written later, at a seed switch, and carries at least the file's state).
-    /// Returns whether a backup was written.
-    pub fn rotate_aside(path: &Path, next_seed: u32) -> Result<bool, String> {
-        let existing = match World::load(path) {
-            Ok(Some(world)) if world.seed != next_seed => world,
-            _ => return Ok(false),
+    /// Resume the saved world when it matches the requested seed. Otherwise
+    /// preserve it before the session starts on a new seed.
+    pub fn load_for_seed(path: &Path, seed: Option<u32>) -> Result<Option<Self>, String> {
+        let Some(existing) = Self::load(path)? else {
+            return Ok(None);
         };
-        let backup = Self::backup_path(path);
-        if let Ok(Some(current)) = World::load(&backup) {
-            if current.seed == existing.seed {
-                return Ok(false);
+        if seed.is_some_and(|requested| requested != existing.seed) {
+            let backup_path = Self::backup_path(path);
+            let newer_backup = Self::load(&backup_path)
+                .ok()
+                .flatten()
+                .is_some_and(|backup| {
+                    backup.seed == existing.seed && is_newer_than(&backup_path, path)
+                });
+            if !newer_backup {
+                existing.save_backup(path)?;
             }
+            return Ok(None);
         }
-        fs::copy(path, &backup)
-            .map_err(|error| format!("Cannot back up {}: {error}", path.display()))?;
-        Ok(true)
+        Ok(Some(existing))
     }
 
     pub fn load(path: &Path) -> Result<Option<World>, String> {
         let contents = match fs::read_to_string(path) {
             Ok(contents) => contents,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.to_string()),
+            Err(error) => return Err(format!("Cannot read {}: {error}", path.display())),
         };
         let mut lines = contents.lines();
         if lines.next() != Some(HEADER) {
@@ -101,7 +95,7 @@ impl World {
         for line in lines {
             let mut fields = line.split(' ');
             match fields.next() {
-                Some("seed") => {
+                Some("seed") if seed.is_none() && edits.is_empty() => {
                     seed = Some(
                         fields
                             .next()
@@ -109,7 +103,7 @@ impl World {
                             .ok_or("bad seed")?,
                     );
                 }
-                Some("edit") => {
+                Some("edit") if seed.is_some() => {
                     let x = fields
                         .next()
                         .and_then(|v| v.parse().ok())
@@ -135,12 +129,42 @@ impl World {
                     }
                     edits.insert((x, y, z), material);
                 }
-                _ => return Err(format!("unknown world line: {line}")),
+                _ => return Err(format!("unexpected world line: {line}")),
+            }
+            if fields.next().is_some() {
+                return Err(format!("extra fields in world line: {line}"));
             }
         }
         let seed = seed.ok_or("world file has no seed")?;
         Ok(Some(World { seed, edits }))
     }
+}
+
+fn is_newer_than(path: &Path, other: &Path) -> bool {
+    let modified = |path: &Path| fs::metadata(path).and_then(|metadata| metadata.modified());
+    matches!((modified(path), modified(other)), (Ok(a), Ok(b)) if a > b)
+}
+
+/// Replace the destination only after the full file is on disk. The temporary
+/// file is created alongside the destination so rename stays on one filesystem.
+fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+    let (temporary, mut file) = loop {
+        let id = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+        let temporary = path.with_file_name(format!(".blockworld-{}-{id}.tmp", std::process::id()));
+        match fs::File::create_new(&temporary) {
+            Ok(file) => break (temporary, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    };
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let result = written.and_then(|()| fs::rename(&temporary, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -153,7 +177,7 @@ mod tests {
         edits.insert((10, 20, 30), 3_u8);
         edits.insert((-5, voxels::WORLD_FLOOR, 7), voxels::AIR);
         let world = World { seed: 42, edits };
-        let path = std::env::temp_dir().join("blockworld-test-world.bwv");
+        let path = test_path("world");
         world.save(&path).unwrap();
         let loaded = World::load(&path).unwrap().expect("file exists");
         assert_eq!(loaded.seed, 42);
@@ -163,13 +187,13 @@ mod tests {
 
     #[test]
     fn missing_file_is_none() {
-        let path = std::env::temp_dir().join("blockworld-test-missing-world.bwv");
+        let path = test_path("missing-world");
         assert!(World::load(&path).unwrap().is_none());
     }
 
     #[test]
     fn bad_header_is_rejected() {
-        let path = std::env::temp_dir().join("blockworld-test-bad-world.bwv");
+        let path = test_path("bad-world");
         fs::write(&path, "not a world\n").unwrap();
         assert!(World::load(&path).is_err());
         fs::remove_file(&path).ok();
@@ -181,7 +205,7 @@ mod tests {
     fn invalid_material_ids_are_rejected() {
         // 200 is not a real material id (valid: 0..29 and AIR=255); it would
         // silently fall back to Stone, so the file must be rejected.
-        let path = std::env::temp_dir().join("blockworld-test-material-200.bwv");
+        let path = test_path("material-200");
         fs::write(&path, "BlockWorld world 1\nseed 42\nedit 10 5 10 200\n").unwrap();
         assert!(World::load(&path).is_err());
         fs::remove_file(&path).ok();
@@ -190,14 +214,14 @@ mod tests {
     #[test]
     fn boundary_material_ids_load() {
         // 29 is the last real material id (DiamondOre).
-        let path = std::env::temp_dir().join("blockworld-test-material-29.bwv");
+        let path = test_path("material-29");
         fs::write(&path, "BlockWorld world 1\nseed 42\nedit 10 5 10 29\n").unwrap();
         let loaded = World::load(&path).unwrap().expect("file exists");
         assert_eq!(loaded.edits.get(&(10, 5, 10)), Some(&29_u8));
         fs::remove_file(&path).ok();
 
         // AIR (255) is valid — a dug-out block.
-        let air = std::env::temp_dir().join("blockworld-test-material-air.bwv");
+        let air = test_path("material-air");
         fs::write(&air, "BlockWorld world 1\nseed 42\nedit 10 5 10 255\n").unwrap();
         let loaded_air = World::load(&air).unwrap().expect("file exists");
         assert_eq!(loaded_air.edits.get(&(10, 5, 10)), Some(&voxels::AIR));
@@ -209,8 +233,12 @@ mod tests {
     use crate::terrain::material::Material;
     use winit::keyboard::KeyCode;
 
+    fn test_path(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("blockworld-test-{}-{name}.bwv", std::process::id()))
+    }
+
     fn scenario_paths(name: &str) -> (PathBuf, PathBuf) {
-        let path = std::env::temp_dir().join(format!("blockworld-test-{name}.bwv"));
+        let path = test_path(name);
         let backup = World::backup_path(&path);
         (path, backup)
     }
@@ -290,71 +318,48 @@ mod tests {
         cleanup(&path, &backup);
     }
 
-    /// Quit-save with a differing seed rotates the existing file into the
-    /// backup before overwriting it.
     #[test]
-    fn save_with_backup_rotates_differing_seed() {
-        let (path, backup) = scenario_paths("save-rotates");
-        let mut edits = HashMap::new();
-        edits.insert((10, 5, 10), Material::Stone as u8);
-        World {
-            seed: 42,
-            edits: edits.clone(),
-        }
-        .save(&path)
-        .unwrap();
+    fn quit_after_two_seed_switches_keeps_the_most_recent_live_backup() {
+        let (path, backup) = scenario_paths("save-after-two-switches");
+        let mut game = Game::with_seed(42);
+        World::from_game(&game).save(&path).unwrap();
+        let second = crate::viewpoint::Viewpoint::from_game(&Game::with_seed(77));
+        crate::apply_viewpoint(&mut game, second, None, &path).unwrap();
+        game.terrain.set_voxel(10, 5, 10, Material::Stone as u8);
 
-        World {
-            seed: 77,
-            edits: HashMap::new(),
-        }
-        .save_with_backup(&path)
-        .unwrap();
+        let third = crate::viewpoint::Viewpoint::from_game(&Game::with_seed(99));
+        crate::apply_viewpoint(&mut game, third, None, &path).unwrap();
+        World::from_game(&game).save(&path).unwrap();
 
-        let backed = World::load(&backup).unwrap().expect("backup exists");
-        assert_eq!(backed.seed, 42);
-        assert_eq!(backed.edits, edits);
-        let current = World::load(&path).unwrap().expect("file exists");
-        assert_eq!(current.seed, 77);
+        let backed = World::load(&backup).unwrap().unwrap();
+        assert_eq!(backed.seed, 77);
+        assert_eq!(backed.edits[&(10, 5, 10)], Material::Stone as u8);
+        assert_eq!(World::load(&path).unwrap().unwrap().seed, 99);
         cleanup(&path, &backup);
     }
 
-    /// A same-seed quit-save writes no backup (nothing is displaced).
     #[test]
-    fn save_with_backup_same_seed_writes_no_backup() {
-        let (path, backup) = scenario_paths("save-same-seed");
-        let world = World {
-            seed: 42,
-            edits: HashMap::new(),
-        };
-        world.save(&path).unwrap();
+    fn backup_failure_aborts_live_seed_switch() {
+        let (path, backup) = scenario_paths("backup-failure");
+        fs::create_dir(&backup).unwrap();
+        let mut game = Game::with_seed(42);
+        game.terrain.set_voxel(10, 5, 10, Material::Stone as u8);
+        let viewpoint = crate::viewpoint::Viewpoint::from_game(&Game::with_seed(77));
 
-        world.save_with_backup(&path).unwrap();
-
-        assert!(!backup.exists());
-        cleanup(&path, &backup);
+        assert!(crate::apply_viewpoint(&mut game, viewpoint, None, &path).is_err());
+        assert_eq!(game.terrain.seed(), 42);
+        assert_eq!(game.terrain.edit_log()[&(10, 5, 10)], Material::Stone as u8);
+        fs::remove_dir(&backup).unwrap();
     }
 
-    /// A missing or corrupt world file produces no backup and no crash.
     #[test]
-    fn missing_or_corrupt_world_produces_no_backup() {
+    fn malformed_primary_is_preserved() {
         let (path, backup) = scenario_paths("save-corrupt");
-        let world = World {
-            seed: 77,
-            edits: HashMap::new(),
-        };
-
-        // Missing file: nothing to back up, save proceeds.
-        world.save_with_backup(&path).unwrap();
+        let malformed = "BlockWorld world 1\nseed 42\nedit 10 5 10 200\n";
+        fs::write(&path, malformed).unwrap();
+        assert!(World::load_for_seed(&path, Some(77)).is_err());
         assert!(!backup.exists());
-        assert!(World::load(&path).unwrap().is_some());
-        fs::remove_file(&path).ok();
-
-        // Corrupt file: not a valid world, nothing safely to preserve.
-        fs::write(&path, "not a world\n").unwrap();
-        world.save_with_backup(&path).unwrap();
-        assert!(!backup.exists());
-        assert_eq!(World::load(&path).unwrap().expect("file exists").seed, 77);
+        assert_eq!(fs::read_to_string(&path).unwrap(), malformed);
         cleanup(&path, &backup);
     }
 
@@ -372,7 +377,7 @@ mod tests {
         .save(&path)
         .unwrap();
 
-        assert!(World::rotate_aside(&path, 77).unwrap());
+        assert!(World::load_for_seed(&path, Some(77)).unwrap().is_none());
 
         let backed = World::load(&backup).unwrap().expect("backup exists");
         assert_eq!(backed.seed, 42);
@@ -380,35 +385,80 @@ mod tests {
         cleanup(&path, &backup);
     }
 
-    /// Rotation skips when the backup already holds the same seed as the file:
-    /// that backup was written later (at a seed switch) and carries at least
-    /// the file's state, so overwriting it with the older file would lose data.
     #[test]
-    fn rotate_aside_keeps_newer_same_seed_backup() {
-        let (path, backup) = scenario_paths("rotate-same-seed");
-        let mut rich = HashMap::new();
-        rich.insert((10, 5, 10), Material::Stone as u8);
+    fn explicit_matching_seed_resumes_the_edit_log() {
+        let (path, backup) = scenario_paths("resume-seed");
+        let edits = HashMap::from([((10, 5, 10), Material::Stone as u8)]);
         World {
             seed: 42,
-            edits: rich,
+            edits: edits.clone(),
         }
-        .save(&backup)
+        .save(&path)
         .unwrap();
+
+        let restored = World::load_for_seed(&path, Some(42)).unwrap().unwrap();
+
+        assert_eq!(restored.edits, edits);
+        assert!(!backup.exists());
+        cleanup(&path, &backup);
+    }
+
+    #[test]
+    fn startup_preserves_a_newer_live_backup_of_the_same_seed() {
+        let (path, backup) = scenario_paths("preserve-live-backup");
         World {
             seed: 42,
             edits: HashMap::new(),
         }
         .save(&path)
         .unwrap();
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let edits = HashMap::from([((10, 5, 10), Material::Stone as u8)]);
+        World {
+            seed: 42,
+            edits: edits.clone(),
+        }
+        .save(&backup)
+        .unwrap();
 
-        assert!(!World::rotate_aside(&path, 77).unwrap());
+        assert!(World::load_for_seed(&path, Some(77)).unwrap().is_none());
+        assert_eq!(World::load(&backup).unwrap().unwrap().edits, edits);
+        cleanup(&path, &backup);
+    }
 
-        let backed = World::load(&backup).unwrap().expect("backup exists");
-        assert_eq!(
-            backed.edits.len(),
-            1,
-            "richer same-seed backup must survive"
-        );
+    #[test]
+    fn startup_rotation_preserves_the_primary_even_with_a_same_seed_backup() {
+        let (path, backup) = scenario_paths("rotate-same-seed");
+        World {
+            seed: 42,
+            edits: HashMap::new(),
+        }
+        .save(&backup)
+        .unwrap();
+        let edits = HashMap::from([((10, 5, 10), Material::Stone as u8)]);
+        World {
+            seed: 42,
+            edits: edits.clone(),
+        }
+        .save(&path)
+        .unwrap();
+
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000);
+        fs::File::options()
+            .write(true)
+            .open(&backup)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+
+        assert!(World::load_for_seed(&path, Some(77)).unwrap().is_none());
+        assert_eq!(World::load(&backup).unwrap().unwrap().edits, edits);
         cleanup(&path, &backup);
     }
 }

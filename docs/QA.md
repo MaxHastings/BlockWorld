@@ -197,3 +197,17 @@ in-repo ledger replaces the old "Proposal (confirm)".
 3. Playtest checklist passed
 4. Docs updated (ROADMAP, ARCHITECTURE, ADRs as applicable)
 5. PR merged; milestone tag optional
+
+## Movement timing benchmarks
+
+Run the frame-budget checks individually on an idle machine with the release
+profile. Shared CI runners and debug builds can miss the sampling deadlines.
+The regular suite checks request scheduling, stale results, and edit replay
+through a controlled worker channel as well as the real-terrain scenarios.
+It also checks that the mesher produces geometry on a 3×3 window. The mesher
+worker benchmark in this document measures throughput separately.
+
+```sh
+cargo test --release --locked movement_sim_stall_budget_is_met_at_all_three_speeds -- --ignored --nocapture
+cargo test --release --locked paced_flight_sim_keeps_frames_cheap_while_the_worker_inserts -- --ignored --nocapture
+```

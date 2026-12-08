@@ -55,35 +55,31 @@ fn run() -> Result<(), String> {
     let viewpoint_path = viewpoint
         .clone()
         .unwrap_or_else(|| PathBuf::from("viewpoint.bwv"));
-    let world_path = PathBuf::from("world.bwv");
-    let mut game = seed.map_or_else(Game::new, Game::with_seed);
-    if seed.is_none() {
-        match World::load(&world_path) {
-            Ok(Some(world)) => game.restore_world(world.seed, world.edits),
-            Ok(None) => {}
-            Err(error) => eprintln!("World file ignored: {error}"),
-        }
-    } else if let Some(seed) = seed {
-        if let Err(error) = World::rotate_aside(&world_path, seed) {
-            // --seed runs a world other than the persisted one, whose file would
-            // be overwritten on quit; preserve it now (crash safety).
-            eprintln!("{error}");
-        }
-    }
-    if let Some(path) = &viewpoint {
-        if path.exists() {
-            let loaded = Viewpoint::load(path)?;
-            if loaded.target_seed(seed) != game.terrain.seed() {
-                // The viewpoint switches the seed and clears the loaded world's
-                // edits; back that world up before it is displaced.
-                if let Err(error) = World::from_game(&game).save_backup(&world_path) {
-                    eprintln!("{error}");
-                }
-            }
-            loaded.apply(&mut game, seed);
-        } else {
+    let startup_viewpoint = match viewpoint {
+        Some(path) if path.exists() => Some(Viewpoint::load(&path)?),
+        Some(path) => {
             eprintln!("New viewpoint file: {} (press F5 to save)", path.display());
+            None
         }
+        None => None,
+    };
+    let world_path = PathBuf::from("world.bwv");
+    let saved_world = World::load_for_seed(&world_path, seed)?;
+    let initial_seed = saved_world
+        .as_ref()
+        .map(|world| world.seed)
+        .or(seed)
+        .or_else(|| {
+            startup_viewpoint
+                .as_ref()
+                .map(|view| view.target_seed(None))
+        });
+    let mut game = initial_seed.map_or_else(Game::new, Game::with_seed);
+    if let Some(world) = saved_world {
+        game.restore_world(world.seed, world.edits);
+    }
+    if let Some(view) = startup_viewpoint {
+        apply_viewpoint(&mut game, view, seed, &world_path)?;
     }
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     let mut attributes = Window::default_attributes()
@@ -104,6 +100,7 @@ fn run() -> Result<(), String> {
     let mut last_frame = Instant::now();
     let mut last_title = Instant::now();
     let mut frames = 0_u32;
+    let mut saved_on_close = false;
 
     #[allow(deprecated)]
     event_loop
@@ -119,8 +116,10 @@ fn run() -> Result<(), String> {
                 Event::WindowEvent { event, window_id } if window_id == window.id() => {
                     match event {
                         WindowEvent::CloseRequested => {
-                            save_world(&game, &world_path);
-                            event_loop.exit();
+                            if save_world(&game, &world_path) {
+                                saved_on_close = true;
+                                event_loop.exit();
+                            }
                         }
                         WindowEvent::Focused(is_focused) => {
                             focused = is_focused;
@@ -135,8 +134,11 @@ fn run() -> Result<(), String> {
                             if let PhysicalKey::Code(key) = event.physical_key {
                                 if event.state == ElementState::Pressed {
                                     if key == KeyCode::Escape {
-                                        save_world(&game, &world_path);
-                                        event_loop.exit();
+                                        if !event.repeat && save_world(&game, &world_path) {
+                                            saved_on_close = true;
+                                            event_loop.exit();
+                                        }
+                                        return;
                                     }
                                     if !event.repeat {
                                         match key {
@@ -153,34 +155,26 @@ fn run() -> Result<(), String> {
                                                 }
                                             }
                                             KeyCode::F9 => {
-                                                match Viewpoint::load(&viewpoint_path) {
-                                                    Ok(viewpoint) => {
-                                                        if viewpoint.target_seed(seed)
-                                                            != game.terrain.seed()
-                                                        {
-                                                            // Seed switch: back up the live
-                                                            // world before its edits are cleared.
-                                                            if let Err(error) =
-                                                                World::from_game(&game)
-                                                                    .save_backup(&world_path)
-                                                            {
-                                                                eprintln!("{error}");
-                                                            }
-                                                        }
-                                                        viewpoint.apply(&mut game, seed);
-                                                    }
-                                                    Err(error) => eprintln!("{error}"),
-                                                }
-                                            }
-                                            KeyCode::KeyR => {
-                                                // Regeneration replaces the live world; back it
-                                                // up first so the old seed and edits survive.
-                                                if let Err(error) =
-                                                    World::from_game(&game).save_backup(&world_path)
+                                                if let Err(error) = Viewpoint::load(&viewpoint_path)
+                                                    .and_then(|view| {
+                                                        apply_viewpoint(
+                                                            &mut game,
+                                                            view,
+                                                            seed,
+                                                            &world_path,
+                                                        )
+                                                    })
                                                 {
                                                     eprintln!("{error}");
                                                 }
-                                                game.key_pressed(key);
+                                            }
+                                            KeyCode::KeyR => {
+                                                match World::from_game(&game)
+                                                    .save_backup(&world_path)
+                                                {
+                                                    Ok(()) => game.key_pressed(key),
+                                                    Err(error) => eprintln!("{error}"),
+                                                }
                                             }
                                             _ => game.key_pressed(key),
                                         }
@@ -219,7 +213,7 @@ fn run() -> Result<(), String> {
                                                     light,
                                                 );
 
-                                                mark_edited_chunks(&mut renderer, bx, bz);
+                                                renderer.mark_block_edited(bx, bz);
                                             }
                                         }
                                     }
@@ -240,7 +234,7 @@ fn run() -> Result<(), String> {
                                                     game.selected_material as u8,
                                                 );
 
-                                                mark_edited_chunks(&mut renderer, bx, bz);
+                                                renderer.mark_block_edited(bx, bz);
                                             }
                                         }
                                     }
@@ -297,39 +291,40 @@ fn run() -> Result<(), String> {
                     }
                 }
                 Event::AboutToWait => window.request_redraw(),
+                Event::LoopExiting if !saved_on_close => {
+                    save_world(&game, &world_path);
+                }
                 _ => {}
             }
         })
         .map_err(|e| e.to_string())
 }
 
-/// Mark the edited chunk dirty, plus any neighbour whose culled border faces
-/// change when the edit sits on a chunk boundary.
-fn mark_edited_chunks(renderer: &mut Renderer, bx: i32, bz: i32) {
-    let (cx, cz) = crate::terrain::blocks::world_to_chunk_public(bx, bz);
-    renderer.mark_chunk_dirty(cx, cz);
-    let local_x = bx.rem_euclid(crate::terrain::CHUNK_SIZE);
-    let local_z = bz.rem_euclid(crate::terrain::CHUNK_SIZE);
-    if local_x == 0 {
-        renderer.mark_chunk_dirty(cx - 1, cz);
+fn apply_viewpoint(
+    game: &mut Game,
+    viewpoint: Viewpoint,
+    seed_override: Option<u32>,
+    path: &Path,
+) -> Result<(), String> {
+    if viewpoint.target_seed(seed_override) != game.terrain.seed() {
+        World::from_game(game).save_backup(path)?;
     }
-    if local_x == crate::terrain::CHUNK_SIZE - 1 {
-        renderer.mark_chunk_dirty(cx + 1, cz);
-    }
-    if local_z == 0 {
-        renderer.mark_chunk_dirty(cx, cz - 1);
-    }
-    if local_z == crate::terrain::CHUNK_SIZE - 1 {
-        renderer.mark_chunk_dirty(cx, cz + 1);
-    }
+    viewpoint.apply(game, seed_override);
+    Ok(())
 }
 
-fn save_world(game: &Game, path: &Path) {
-    // Rotates the existing file into world.bak.bwv first when its seed differs,
-    // so a seed switch never silently destroys the previous persisted world.
-    match World::from_game(game).save_with_backup(path) {
-        Ok(()) => eprintln!("Saved world to {}", path.display()),
-        Err(error) => eprintln!("{error}"),
+fn save_world(game: &Game, path: &Path) -> bool {
+    // Each seed switch already saved the displaced world. Rotating the older
+    // primary here could overwrite the most recent live backup.
+    match World::from_game(game).save(path) {
+        Ok(()) => {
+            eprintln!("Saved world to {}", path.display());
+            true
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            false
+        }
     }
 }
 

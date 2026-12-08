@@ -666,9 +666,8 @@ impl Renderer {
         self.chunks.update(&self.device, terrain, x, z);
     }
 
-    /// Mark a chunk as dirty (needs rebuild due to block edits).
-    pub fn mark_chunk_dirty(&mut self, chunk_x: i32, chunk_z: i32) {
-        self.chunks.mark_dirty(chunk_x, chunk_z);
+    pub fn mark_block_edited(&mut self, x: i32, z: i32) {
+        self.chunks.mark_block_edited(x, z);
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {

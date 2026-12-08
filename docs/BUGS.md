@@ -168,3 +168,38 @@ flagged risks and bugs had no ledger and died in prose — the N1/N2 lineage).
   limitations; DECISIONS.md #16 (documented default; implementing
   water-breaking is an owner call). Disposition: **accepted-limitation**
   (acceptance: DECISIONS.md #16).
+
+### Consolidation review fixes
+
+- **BUG-016 update** — The paced shift-flight timing test failed in the
+  unoptimized parallel CI suite, as did a wall-clock assertion in the
+  real-terrain geometry test. Both frame-budget tests now run as standalone
+  release benchmarks. The separate mesher throughput benchmark retains the
+  stricter per-chunk budget. Normal CI checks the worker contract with
+  controlled channels and verifies generated geometry. See QA.md.
+- **BUG-020** — Placement above the world ceiling could write an unusable
+  edit into the save. Fixed at the placement and edit-log entry points.
+- **BUG-021** — A failed backup allowed regeneration or a viewpoint seed
+  switch to discard live edits. Quit could replace a newer backup with an
+  older primary. An explicit matching startup seed could erase edits.
+  Fixed in the startup, seed-switch, and save paths. World files now use
+  atomic replacement.
+- **BUG-022** — Fixed-distance ray samples could miss blocks at a corner or
+  target a heightmap approximation before voxels loaded. Targeting now
+  traverses voxel faces in crossing order and tests known blocks.
+- **BUG-023** — Jumping could cross cave ceilings, walking could intersect a
+  ledge before lifting, and swimming used the wrong cells at negative
+  coordinates. Fixed with a ceiling sweep, consistent footprint support,
+  and floor-based water sampling.
+- **BUG-024** — Edits could leave stale lighting and corner shading in adjacent
+  meshes. The mesh cache now invalidates the affected chunks and discards
+  results superseded by edits made while a build was in flight.
+- **BUG-025** — Ravine footprints could cut submerged columns beside a
+  land-only centerline. The ravine pass now clips each column at sea level.
+- **BUG-026** — The cave probe aggregated multiple chunk edges into a single
+  seam result, could pass on a one-chunk window, and reported an asymmetric
+  shaft distance. It now checks individual edges below the crust, validates
+  its argument bounds, and measures distance to the shaft box.
+- **BUG-027** — Each block break synchronously recomputed the full five-chunk
+  light field to shade particles. The particle lookup now searches only paths
+  that can reach the edited cell within the light falloff range.

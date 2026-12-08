@@ -53,3 +53,13 @@ rotates a differing persisted world aside first.
 - `docs/design/phase-6-persistence.md` (S1/S2, Step 1.1 backup)
 - `docs/DECISIONS.md` #7, #11
 - ROADMAP Phase 6
+
+## Change log
+
+- Dec 2026: World saves and backups write a temporary file and replace the
+  destination after the write succeeds. Seed switches stop if the old world
+  cannot be backed up. Quit only replaces the primary save, so it cannot roll
+  an older primary over a backup from a more recent in-session seed switch.
+  Startup with the saved seed resumes its edits, including when supplied
+  explicitly. An unreadable or malformed primary stops startup and stays on
+  disk for recovery. An ordinary close leaves the session open if saving fails.

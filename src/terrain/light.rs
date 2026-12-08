@@ -82,6 +82,102 @@ fn voxel_index(x: i32, y: i32, z: i32) -> usize {
     column_index(x, z) * WORLD_HEIGHT as usize + (y - WORLD_FLOOR) as usize
 }
 
+/// Sample a single cell by searching backwards through the same air paths
+/// used by the mesh light flood. Every step costs one level, so sources more
+/// than 14 steps away cannot contribute.
+pub fn probe<'a>(
+    position: (i32, i32, i32),
+    chunk_at: impl Fn(i32, i32) -> Option<&'a ChunkVoxels>,
+) -> Option<u8> {
+    let (x, y, z) = position;
+    let (cx, cz) = (x.div_euclid(CHUNK_SIZE), z.div_euclid(CHUNK_SIZE));
+    let chunk = chunk_at(cx, cz)?;
+    if y >= WORLD_CEIL {
+        return Some(FULL_SKY);
+    }
+    if y < WORLD_FLOOR {
+        return Some(0);
+    }
+    let (lx, lz) = (x.rem_euclid(CHUNK_SIZE), z.rem_euclid(CHUNK_SIZE));
+    let material = chunk.get(lx, y, lz);
+    let top = chunk.top(lx, lz);
+    if material == Material::Torch as u8 {
+        return Some(14);
+    }
+    if super::voxels::is_liquid_id(material) {
+        let mut level = 15u8;
+        for layer in (y..=top).rev() {
+            let id = chunk.get(lx, layer, lz);
+            if super::voxels::is_liquid_id(id) {
+                level = level.saturating_sub(3);
+            } else if id != AIR {
+                return Some(0);
+            }
+            if level == 0 {
+                break;
+            }
+        }
+        return Some(level << 4);
+    }
+    if material != AIR {
+        return Some(0);
+    }
+    if y >= top {
+        return Some(FULL_SKY);
+    }
+
+    const RADIUS: i32 = 14;
+    const SIDE: usize = (RADIUS as usize * 2) + 1;
+    let mut visited = [false; SIDE * SIDE * SIDE];
+    let index = |dx: i32, dy: i32, dz: i32| {
+        ((dx + RADIUS) as usize * SIDE + (dy + RADIUS) as usize) * SIDE + (dz + RADIUS) as usize
+    };
+    visited[index(0, 0, 0)] = true;
+    let mut queue = VecDeque::from([(0, 0, 0, 0u8)]);
+    let mut sky = 0;
+    let mut block = 0;
+    while let Some((dx, dy, dz, distance)) = queue.pop_front() {
+        let next_distance = distance + 1;
+        if next_distance > RADIUS as u8
+            || (sky >= 15 - next_distance && block >= 14 - next_distance)
+        {
+            break;
+        }
+
+        for (sx, sy, sz) in NEIGHBORS {
+            let (ox, oy, oz) = (dx + sx, dy + sy, dz + sz);
+            let id = index(ox, oy, oz);
+            if std::mem::replace(&mut visited[id], true) {
+                continue;
+            }
+
+            let (Some(wx), Some(wz)) = (x.checked_add(ox), z.checked_add(oz)) else {
+                continue;
+            };
+            let wy = y + oy;
+            let (ncx, ncz) = (wx.div_euclid(CHUNK_SIZE), wz.div_euclid(CHUNK_SIZE));
+            if (cx - ncx).abs() + (cz - ncz).abs() > 1 || wy < WORLD_FLOOR {
+                continue;
+            }
+            let Some(neighbor) = chunk_at(ncx, ncz) else {
+                continue;
+            };
+            let (nx, nz) = (wx.rem_euclid(CHUNK_SIZE), wz.rem_euclid(CHUNK_SIZE));
+            let id = neighbor.get(nx, wy, nz);
+            if id == Material::Torch as u8 {
+                block = block.max(14 - next_distance);
+            }
+            if id == AIR {
+                if wy >= neighbor.top(nx, nz) {
+                    sky = sky.max(15 - next_distance);
+                }
+                queue.push_back((ox, oy, oz, next_distance));
+            }
+        }
+    }
+    Some((sky << 4) | block)
+}
+
 pub fn compute<'a>(
     target: &'a ChunkVoxels,
     north: &'a ChunkVoxels,

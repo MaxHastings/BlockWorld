@@ -14,7 +14,7 @@ pub const SEA_LEVEL: i32 = 0;
 /// heights 3 and 63 — a permanent stuck. This epsilon widens the step limit so
 /// the climb succeeds at every height. It is a numerical tolerance, not a feel
 /// constant: physics constants (`MAX_STEP_HEIGHT`, `WATER_STEP_HEIGHT`) are
-/// unchanged. Placed here (not game.rs) so `can_occupy` and `walk_support`
+/// unchanged. Placed here (not game.rs) so horizontal stepping and floor support
 /// share one definition.
 pub const STEP_EPSILON: f32 = 1e-3;
 #[path = "terrain/blocks.rs"]
@@ -203,10 +203,8 @@ impl Terrain {
         let origin_x = chunk_x * CHUNK_SIZE;
         let origin_z = chunk_z * CHUNK_SIZE;
         for (&(wx, wy, wz), &material) in &self.edits {
-            let lx = wx - origin_x;
-            let lz = wz - origin_z;
-            if (0..CHUNK_SIZE).contains(&lx) && (0..CHUNK_SIZE).contains(&lz) {
-                chunk.set(lx, wy, lz, material);
+            if (wx.div_euclid(CHUNK_SIZE), wz.div_euclid(CHUNK_SIZE)) == (chunk_x, chunk_z) {
+                chunk.set(wx - origin_x, wy, wz - origin_z, material);
             }
         }
         self.voxels.insert((chunk_x, chunk_z), chunk);
@@ -261,28 +259,17 @@ impl Terrain {
         }
     }
 
-    /// Packed light (skylight high nibble, block light low nibble) at a world
-    /// position, computed over the mesher's plus-shaped five-chunk window
-    /// (consolidation Step 5.1). Break particles use this to take the real voxel
-    /// light field instead of full skylight. Falls back to a depth approximation
-    /// when a neighbor chunk is not generated.
+    /// Packed light (skylight high nibble, block light low nibble) from
+    /// nearby loaded voxels. If the target chunk is still streaming, use
+    /// the heightmap to estimate whether the cell is in open sky.
     pub fn light_probe(&self, wx: i32, wy: i32, wz: i32) -> u8 {
-        let (cx, cz) = (wx.div_euclid(CHUNK_SIZE), wz.div_euclid(CHUNK_SIZE));
-        let (Some(target), Some(north), Some(south), Some(west), Some(east)) = (
-            self.get_voxels(cx, cz),
-            self.get_voxels(cx, cz - 1),
-            self.get_voxels(cx, cz + 1),
-            self.get_voxels(cx - 1, cz),
-            self.get_voxels(cx + 1, cz),
-        ) else {
-            return if wy > self.height_at(wx, wz) {
+        light::probe((wx, wy, wz), |cx, cz| self.get_voxels(cx, cz)).unwrap_or_else(|| {
+            if wy > self.height_at(wx, wz) {
                 light::FULL_SKY
             } else {
                 0
-            };
-        };
-        let window = light::compute(target, north, south, west, east, cx, cz);
-        window.light_at(wx, wy, wz)
+            }
+        })
     }
 
     /// Top walkable surface (first air Y above the highest solid block) for
@@ -319,7 +306,7 @@ impl Terrain {
     /// below `step_limit` — the support a walking player can stand on or step
     /// onto in that column. Ceilings and overhangs above the limit are excluded.
     /// Returns the world floor when nothing qualifies. Shared by `walk_support`
-    /// and `can_occupy`'s candidate-lift computation (master plan Step 2a).
+    /// and the candidate-lift computation (master plan Step 2a).
     ///
     /// Ungenerated chunk: fall back to the heightmap column top, capped by the
     /// step limit — never report a support above the limit, so a player below
@@ -358,6 +345,7 @@ impl Terrain {
     ///
     /// The step epsilon keeps a 1-block step climbable even when the feet snap
     /// a hair below the true integer (master plan Step 2a / finding D2).
+    #[cfg(test)]
     pub fn walk_support(&self, x: f32, z: f32, feet_y: f32, max_step_height: f32) -> f32 {
         let wx = x.floor() as i32;
         let wz = z.floor() as i32;
@@ -377,6 +365,9 @@ impl Terrain {
 
     /// Record a player edit and apply it to the chunk if already generated.
     pub fn set_voxel(&mut self, wx: i32, wy: i32, wz: i32, material: u8) {
+        if !(voxels::WORLD_FLOOR..voxels::WORLD_CEIL).contains(&wy) {
+            return;
+        }
         self.edits.insert((wx, wy, wz), material);
         let (cx, cz) = (wx.div_euclid(CHUNK_SIZE), wz.div_euclid(CHUNK_SIZE));
         let (lx, lz) = (wx.rem_euclid(CHUNK_SIZE), wz.rem_euclid(CHUNK_SIZE));
@@ -970,6 +961,39 @@ mod tests {
             "a torch should light nearby cells, got {}",
             light & 0xF
         );
+    }
+
+    #[test]
+    fn single_cell_light_matches_the_mesh_flood_across_a_chunk_edge() {
+        let mut terrain = crafted_light_terrain();
+        for x in (CHUNK_SIZE - 4)..(CHUNK_SIZE + 4) {
+            for z in 25..30 {
+                for y in 148..153 {
+                    let chunk = terrain.chunk_voxels(x.div_euclid(CHUNK_SIZE), 0);
+                    let material = if y == 152 {
+                        material::Material::Stone as u8
+                    } else {
+                        voxels::AIR
+                    };
+                    chunk.set(x.rem_euclid(CHUNK_SIZE), y, z, material);
+                }
+            }
+        }
+        terrain.set_voxel(CHUNK_SIZE, 150, 27, material::Material::Torch as u8);
+        let get = |cx, cz| terrain.get_voxels(cx, cz).unwrap();
+        let mesh_light = light::compute(
+            get(0, 0),
+            get(0, -1),
+            get(0, 1),
+            get(-1, 0),
+            get(1, 0),
+            0,
+            0,
+        );
+        let target = (CHUNK_SIZE - 1, 150, 27);
+        let expected = mesh_light.light_at(target.0, target.1, target.2);
+        assert!(expected & 0xf > 0);
+        assert_eq!(terrain.light_probe(target.0, target.1, target.2), expected);
     }
 
     /// No trees below sea level or in beach bands (consolidation Step 2.2 /
@@ -1665,6 +1689,9 @@ mod tests {
                 }
                 for &(dx, dy, dz) in &neighbors {
                     let (nx, ny, nz) = (x + dx, y + dy, z + dz);
+                    if ny <= voxels::WORLD_FLOOR || ny > generated.height_at(nx, nz) {
+                        continue;
+                    }
                     let (ncx, ncz) = (nx.div_euclid(CHUNK_SIZE), nz.div_euclid(CHUNK_SIZE));
                     if !snapshots.contains_key(&(ncx, ncz)) || visited.contains(&(nx, ny, nz)) {
                         continue;

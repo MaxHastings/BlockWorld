@@ -3,7 +3,7 @@
 //! Usage:
 //!   cargo run --release --example cave_probe -- SEED CX0 CZ0 CX1 CZ1 \
 //!       [--shaft X0 X1 Z0 Z1 Y0 Y1] [--slice-z Z] [--slice-y Y] \
-//!       [--mesh-stats] [--gate-entrances] [--gate-seamless]
+//!       [--mesh-stats] [--gate-entrances] [--gate-seamless] [--gate-reachability] [--ravines N]
 //! Window = chunks (CX0,CZ0)..=(CX1,CZ1) inclusive.
 //!
 //! Default mode is report-only (exit 0) — it prints every metric at every
@@ -329,75 +329,85 @@ fn flood_components(
         comp_min_y,
     }
 }
-fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    if args.len() < 6 {
-        eprintln!(
-            "usage: cave_probe SEED CX0 CZ0 CX1 CZ1 [--shaft X0 X1 Z0 Z1 Y0 Y1] [--slice-z Z] [--slice-y Y] [--mesh-stats] [--gate-entrances] [--gate-seamless] [--gate-reachability] [--ravines N]"
-        );
-        std::process::exit(2);
-    }
-    let seed: u32 = args[1].parse().unwrap();
-    let cx0: i32 = args[2].parse().unwrap();
-    let cz0: i32 = args[3].parse().unwrap();
-    let cx1: i32 = args[4].parse().unwrap();
-    let cz1: i32 = args[5].parse().unwrap();
+const USAGE: &str = "usage: cave_probe SEED CX0 CZ0 CX1 CZ1 [--shaft X0 X1 Z0 Z1 Y0 Y1] [--slice-z Z] [--slice-y Y] [--mesh-stats] [--gate-entrances] [--gate-seamless] [--gate-reachability] [--ravines N]";
 
-    let mut shaft: Option<(i32, i32, i32, i32, i32, i32)> = None;
-    let mut slice_z: Option<i32> = None;
-    let mut slice_y: Option<i32> = None;
+fn invalid_input(message: &str) -> ! {
+    eprintln!("{message}\n{USAGE}");
+    std::process::exit(2);
+}
+
+fn argument<T: std::str::FromStr>(args: &mut impl Iterator<Item = String>, name: &str) -> T {
+    args.next()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or_else(|| invalid_input(&format!("missing or invalid {name}")))
+}
+
+fn main() {
+    let mut args = std::env::args().skip(1).peekable();
+    if args
+        .peek()
+        .is_some_and(|arg| arg == "--help" || arg == "-h")
+    {
+        println!("{USAGE}");
+        return;
+    }
+    let seed: u32 = argument(&mut args, "SEED");
+    let cx0: i32 = argument(&mut args, "CX0");
+    let cz0: i32 = argument(&mut args, "CZ0");
+    let cx1: i32 = argument(&mut args, "CX1");
+    let cz1: i32 = argument(&mut args, "CZ1");
+
+    const MAX_CHUNK_COORD: i64 = (i32::MAX / CHUNK_SIZE - 16) as i64;
+    if [cx0, cz0, cx1, cz1]
+        .into_iter()
+        .any(|c| i64::from(c).abs() > MAX_CHUNK_COORD)
+    {
+        invalid_input("chunk coordinates exceed the generation range");
+    }
+    if cx0 > cx1 || cz0 > cz1 {
+        invalid_input("chunk window bounds must be increasing");
+    }
+    let chunk_width = i64::from(cx1 - cx0 + 1);
+    let chunk_depth = i64::from(cz1 - cz0 + 1);
+    let chunk_cells = i64::from(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT);
+    if chunk_width * chunk_depth > i64::from(i32::MAX) / chunk_cells {
+        invalid_input("chunk window is too large for the component grid");
+    }
+
+    let mut shaft = None;
+    let mut slice_z = None;
+    let mut slice_y = None;
     let mut mesh_stats = false;
     let mut gate_entrances = false;
     let mut gate_seamless = false;
     let mut gate_reachability = false;
-    let mut ravines_n: usize = 0;
-    let mut i = 6;
-    while i < args.len() {
-        match args[i].as_str() {
+    let mut ravines_n = 0;
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
             "--shaft" => {
-                shaft = Some((
-                    args[i + 1].parse().unwrap(),
-                    args[i + 2].parse().unwrap(),
-                    args[i + 3].parse().unwrap(),
-                    args[i + 4].parse().unwrap(),
-                    args[i + 5].parse().unwrap(),
-                    args[i + 6].parse().unwrap(),
-                ));
-                i += 7;
+                let x0: i32 = argument(&mut args, "shaft X0");
+                let x1: i32 = argument(&mut args, "shaft X1");
+                let z0: i32 = argument(&mut args, "shaft Z0");
+                let z1: i32 = argument(&mut args, "shaft Z1");
+                let y0: i32 = argument(&mut args, "shaft Y0");
+                let y1: i32 = argument(&mut args, "shaft Y1");
+                if x0 > x1 || z0 > z1 || y0 > y1 {
+                    invalid_input("shaft bounds must be increasing");
+                }
+                shaft = Some((x0, x1, z0, z1, y0, y1));
             }
-            "--slice-z" => {
-                slice_z = Some(args[i + 1].parse().unwrap());
-                i += 2;
-            }
-            "--slice-y" => {
-                slice_y = Some(args[i + 1].parse().unwrap());
-                i += 2;
-            }
-            "--mesh-stats" => {
-                mesh_stats = true;
-                i += 1;
-            }
-            "--gate-entrances" => {
-                gate_entrances = true;
-                i += 1;
-            }
-            "--gate-seamless" => {
-                gate_seamless = true;
-                i += 1;
-            }
-            "--gate-reachability" => {
-                gate_reachability = true;
-                i += 1;
-            }
-            "--ravines" => {
-                ravines_n = args[i + 1].parse().unwrap();
-                i += 2;
-            }
-            other => {
-                eprintln!("unknown arg {other}");
-                std::process::exit(2);
-            }
+            "--slice-z" => slice_z = Some(argument(&mut args, "slice Z")),
+            "--slice-y" => slice_y = Some(argument(&mut args, "slice Y")),
+            "--mesh-stats" => mesh_stats = true,
+            "--gate-entrances" => gate_entrances = true,
+            "--gate-seamless" => gate_seamless = true,
+            "--gate-reachability" => gate_reachability = true,
+            "--ravines" => ravines_n = argument(&mut args, "ravine region count"),
+            _ => invalid_input(&format!("unknown argument {flag}")),
         }
+    }
+    if gate_seamless && cx0 == cx1 && cz0 == cz1 {
+        invalid_input("--gate-seamless requires an internal chunk border");
     }
 
     let mut terrain = Terrain::with_seed(seed);
@@ -874,126 +884,77 @@ fn main() {
     // ---- Chunk-boundary continuity (cave-level pairs separated from sky
     //      pairs — the S2 seamlessness evidence; the order-independence half
     //      is `generation_order_does_not_change_voxels`) ----
+    #[derive(Default)]
     struct BorderAgg {
         air_pairs: usize,
         cave_crust_pairs: usize,
         cave_surface_pairs: usize,
         sky_pairs: usize,
-        borders_connected_surface: usize,
+        borders_connected_crust: usize,
     }
-    let mut x_agg = BorderAgg {
-        air_pairs: 0,
-        cave_crust_pairs: 0,
-        cave_surface_pairs: 0,
-        sky_pairs: 0,
-        borders_connected_surface: 0,
-    };
-    let mut z_agg = BorderAgg {
-        air_pairs: 0,
-        cave_crust_pairs: 0,
-        cave_surface_pairs: 0,
-        sky_pairs: 0,
-        borders_connected_surface: 0,
-    };
-    let mut worst_surface = usize::MAX;
-    let mut worst_where = String::new();
-    for cx in (cx0 + 1)..=cx1 {
-        let bx = cx * CHUNK_SIZE;
-        let mut pairs = 0usize;
-        for wz in wz0..=wz_end {
-            let cl = region.col(bx - 1, wz);
-            let cr = region.col(bx, wz);
-            for wy in (WORLD_FLOOR + 1)..WORLD_CEIL {
-                if region.grid[region.idx(bx - 1, wy, wz)] == S_AIR
-                    && region.grid[region.idx(bx, wy, wz)] == S_AIR
+    let mut x_agg = BorderAgg::default();
+    let mut z_agg = BorderAgg::default();
+    let mut worst_edge = None;
+    let mut count_edge = |from: (i32, i32), to: (i32, i32), stats: &mut BorderAgg| {
+        let across_x = from.0 != to.0;
+        let before = stats.cave_crust_pairs;
+        for local in 0..CHUNK_SIZE {
+            let ax = from.0 * CHUNK_SIZE + if across_x { CHUNK_SIZE - 1 } else { local };
+            let az = from.1 * CHUNK_SIZE + if across_x { local } else { CHUNK_SIZE - 1 };
+            let bx = to.0 * CHUNK_SIZE + if across_x { 0 } else { local };
+            let bz = to.1 * CHUNK_SIZE + if across_x { local } else { 0 };
+            let a = region.col(ax, az);
+            let b = region.col(bx, bz);
+            for y in (WORLD_FLOOR + 1)..WORLD_CEIL {
+                if region.grid[region.idx(ax, y, az)] == S_AIR
+                    && region.grid[region.idx(bx, y, bz)] == S_AIR
                 {
-                    x_agg.air_pairs += 1;
-                    if wy <= region.crusts[cl] && wy <= region.crusts[cr] {
-                        x_agg.cave_crust_pairs += 1;
-                    }
-                    if wy <= region.heights[cl] && wy <= region.heights[cr] {
-                        x_agg.cave_surface_pairs += 1;
-                        pairs += 1;
-                    }
-                    let top_pair = region.tops[cl].max(region.tops[cr]);
-                    if wy > top_pair {
-                        x_agg.sky_pairs += 1;
-                    }
+                    stats.air_pairs += 1;
+                    stats.cave_crust_pairs +=
+                        usize::from(y <= region.crusts[a].min(region.crusts[b]));
+                    stats.cave_surface_pairs +=
+                        usize::from(y <= region.heights[a].min(region.heights[b]));
+                    stats.sky_pairs += usize::from(y > region.tops[a].max(region.tops[b]));
                 }
             }
         }
-        if pairs > 0 {
-            x_agg.borders_connected_surface += 1;
+        if stats.cave_crust_pairs > before {
+            stats.borders_connected_crust += 1;
+        } else {
+            worst_edge = Some((from, to));
         }
-        if pairs < worst_surface {
-            worst_surface = pairs;
-            worst_where = format!(
-                "x-border between chunks ({}, {}) and ({}, {})",
-                cx - 1,
-                cz0,
-                cx,
-                cz0
-            );
-        }
-    }
-    for cz in (cz0 + 1)..=cz1 {
-        let bz = cz * CHUNK_SIZE;
-        let mut pairs = 0usize;
-        for wx in wx0..=wx_end {
-            let cl = region.col(wx, bz - 1);
-            let cr = region.col(wx, bz);
-            for wy in (WORLD_FLOOR + 1)..WORLD_CEIL {
-                if region.grid[region.idx(wx, wy, bz - 1)] == S_AIR
-                    && region.grid[region.idx(wx, wy, bz)] == S_AIR
-                {
-                    z_agg.air_pairs += 1;
-                    if wy <= region.crusts[cl] && wy <= region.crusts[cr] {
-                        z_agg.cave_crust_pairs += 1;
-                    }
-                    if wy <= region.heights[cl] && wy <= region.heights[cr] {
-                        z_agg.cave_surface_pairs += 1;
-                        pairs += 1;
-                    }
-                    let top_pair = region.tops[cl].max(region.tops[cr]);
-                    if wy > top_pair {
-                        z_agg.sky_pairs += 1;
-                    }
-                }
+    };
+    for cx in cx0..=cx1 {
+        for cz in cz0..=cz1 {
+            if cx < cx1 {
+                count_edge((cx, cz), (cx + 1, cz), &mut x_agg);
+            }
+            if cz < cz1 {
+                count_edge((cx, cz), (cx, cz + 1), &mut z_agg);
             }
         }
-        if pairs > 0 {
-            z_agg.borders_connected_surface += 1;
-        }
-        if pairs < worst_surface {
-            worst_surface = pairs;
-            worst_where = format!(
-                "z-border between chunks ({cx0}, {}) and ({cx0}, {})",
-                cz - 1,
-                cz
-            );
-        }
     }
-    let x_borders_total = (cx1 - cx0) as usize;
-    let z_borders_total = (cz1 - cz0) as usize;
+    let x_borders_total = ((cx1 - cx0) * (cz1 - cz0 + 1)) as usize;
+    let z_borders_total = ((cz1 - cz0) * (cx1 - cx0 + 1)) as usize;
     println!("CHUNK BORDERS (cave-level pairs separated from sky pairs):");
     println!(
-        "  x-borders: {} internal | air pairs {} | cave-level(crust) {} | cave-level(surface) {} | sky {} | surface-connected {}/{}",
+        "  x-borders: {} internal | air pairs {} | cave-level(crust) {} | cave-level(surface) {} | sky {} | below-crust connected {}/{}",
         x_borders_total,
         x_agg.air_pairs,
         x_agg.cave_crust_pairs,
         x_agg.cave_surface_pairs,
         x_agg.sky_pairs,
-        x_agg.borders_connected_surface,
+        x_agg.borders_connected_crust,
         x_borders_total
     );
     println!(
-        "  z-borders: {} internal | air pairs {} | cave-level(crust) {} | cave-level(surface) {} | sky {} | surface-connected {}/{}",
+        "  z-borders: {} internal | air pairs {} | cave-level(crust) {} | cave-level(surface) {} | sky {} | below-crust connected {}/{}",
         z_borders_total,
         z_agg.air_pairs,
         z_agg.cave_crust_pairs,
         z_agg.cave_surface_pairs,
         z_agg.sky_pairs,
-        z_agg.borders_connected_surface,
+        z_agg.borders_connected_crust,
         z_borders_total
     );
 
@@ -1122,10 +1083,12 @@ fn main() {
             ));
         }
     }
-    if gate_seamless && worst_surface != usize::MAX && worst_surface == 0 {
-        gate_failures.push(format!(
-            "seamlessness: a chunk border has 0 cave-level(surface) air pairs ({worst_where}) — carving stops at the border"
-        ));
+    if gate_seamless {
+        if let Some((from, to)) = worst_edge {
+            gate_failures.push(format!(
+                "seamlessness: chunk border {from:?} to {to:?} has no below-crust cave air pairs"
+            ));
+        }
     }
 
     // ---- Shaft analysis ----
@@ -1133,17 +1096,11 @@ fn main() {
         let mut heights_in = Vec::new();
         let mut cave_cells_in_box = 0usize;
         let mut sky_cells_in_box = 0usize;
-        for wx in sx0..=sx1 {
-            for wz in sz0..=sz1 {
-                if !region.in_window(wx, wz) {
-                    continue;
-                }
+        for wx in sx0.max(wx0)..=sx1.min(wx_end) {
+            for wz in sz0.max(wz0)..=sz1.min(wz_end) {
                 let c = region.col(wx, wz);
                 heights_in.push(region.heights[c]);
-                for wy in sy0..=sy1 {
-                    if !region.in_bounds(wx, wy, wz) {
-                        continue;
-                    }
+                for wy in sy0.max(WORLD_FLOOR)..=sy1.min(WORLD_CEIL - 1) {
                     if region.grid[region.idx(wx, wy, wz)] == S_AIR {
                         if wy <= region.crusts[c] {
                             cave_cells_in_box += 1;
@@ -1156,9 +1113,9 @@ fn main() {
         }
         let hmin = heights_in.iter().min().copied().unwrap_or(0);
         let hmax = heights_in.iter().max().copied().unwrap_or(0);
-        let cx_mid = (sx0 + sx1) as f64 / 2.0;
-        let cz_mid = (sz0 + sz1) as f64 / 2.0;
-        let cy_mid = (sy0 + sy1) as f64 / 2.0;
+        let cx_mid = (f64::from(sx0) + f64::from(sx1)) / 2.0;
+        let cz_mid = (f64::from(sz0) + f64::from(sz1)) / 2.0;
+        let cy_mid = (f64::from(sy0) + f64::from(sy1)) / 2.0;
         let mut best = f64::MAX;
         let mut best_pos = (0i32, 0i32, 0i32);
         for wx in wx0..=wx_end {
@@ -1172,16 +1129,13 @@ fn main() {
                     if region.grid[region.idx(wx, wy, wz)] != S_AIR {
                         continue;
                     }
-                    let dx = (wx as f64 - cx_mid)
-                        .max(sx0 as f64 - wx as f64)
+                    let dx = (sx0 as f64 - wx as f64)
                         .max(wx as f64 - sx1 as f64)
                         .max(0.0);
-                    let dz = (wz as f64 - cz_mid)
-                        .max(sz0 as f64 - wz as f64)
+                    let dz = (sz0 as f64 - wz as f64)
                         .max(wz as f64 - sz1 as f64)
                         .max(0.0);
-                    let dy = (wy as f64 - cy_mid)
-                        .max(sy0 as f64 - wy as f64)
+                    let dy = (sy0 as f64 - wy as f64)
                         .max(wy as f64 - sy1 as f64)
                         .max(0.0);
                     let dist = (dx * dx + dy * dy + dz * dz).sqrt();
@@ -1198,10 +1152,16 @@ fn main() {
         println!(
             "  surface heights {hmin}..{hmax} (crust {crust_lo}..{crust_hi}); cave air cells inside box: {cave_cells_in_box}; sky air inside box: {sky_cells_in_box}"
         );
-        println!(
-            "  nearest cave cell: ({},{},{}) — {best:.1} blocks from box center (dx {} dz {} dy {})",
-            best_pos.0, best_pos.1, best_pos.2, best_pos.0 - cx_mid as i32, best_pos.2 - cz_mid as i32, best_pos.1 - cy_mid as i32
-        );
+        if best < f64::MAX {
+            println!(
+                "  nearest cave cell: ({},{},{}) — {best:.1} blocks from the box (offset from center dx {:.1} dz {:.1} dy {:.1})",
+                best_pos.0, best_pos.1, best_pos.2,
+                f64::from(best_pos.0) - cx_mid, f64::from(best_pos.2) - cz_mid,
+                f64::from(best_pos.1) - cy_mid,
+            );
+        } else {
+            println!("  no cave cells in the sampled window");
+        }
     }
 
     // ---- Strip-mine simulation (crust-bound definition, unchanged) ----

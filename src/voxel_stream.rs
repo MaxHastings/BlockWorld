@@ -173,6 +173,56 @@ mod tests {
     }
 
     #[test]
+    fn pending_and_stale_results_do_not_block_or_replace_current_voxels() {
+        let (requests, incoming) = mpsc::channel();
+        let (completed, results) = mpsc::channel();
+        let mut stream = VoxelStream {
+            requests,
+            results,
+            busy: false,
+        };
+        let mut terrain = Terrain::with_seed(42);
+
+        stream.request(&terrain, 0.5, 0.5);
+        let stale = incoming.try_recv().unwrap();
+        stream.drain(&mut terrain);
+        stream.request(&terrain, 0.5, 0.5);
+        assert!(
+            incoming.try_recv().is_err(),
+            "only one request may be in flight"
+        );
+
+        terrain.set_seed(77);
+        completed
+            .send(GenResult {
+                generation: stale.generation,
+                coordinate: stale.coordinate,
+                voxels: voxels::ChunkVoxels::new(),
+            })
+            .unwrap();
+        stream.drain(&mut terrain);
+        assert!(terrain.get_voxels(0, 0).is_none());
+
+        stream.request(&terrain, 0.5, 0.5);
+        let current = incoming.try_recv().unwrap();
+        assert_eq!(current.seed, 77);
+        assert_eq!(current.generation, terrain.generation());
+        terrain.set_voxel(0, 12, 0, crate::terrain::material::Material::Stone as u8);
+        completed
+            .send(GenResult {
+                generation: current.generation,
+                coordinate: current.coordinate,
+                voxels: voxels::ChunkVoxels::new(),
+            })
+            .unwrap();
+        stream.drain(&mut terrain);
+        assert_eq!(
+            terrain.get_voxels(0, 0).unwrap().get(0, 12, 0),
+            crate::terrain::material::Material::Stone as u8
+        );
+    }
+
+    #[test]
     fn nearest_missing_is_center_then_neighbour() {
         assert_eq!(nearest_missing((3, -2), |_| false), Some((3, -2)));
         assert_eq!(
