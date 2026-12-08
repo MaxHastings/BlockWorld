@@ -503,6 +503,112 @@ mod tests {
         );
     }
 
+    /// Tree-density probe (consolidation Step 8.1 / finding (g)): counts trunk
+    /// log voxels per biome over seed-42 dry land and reports logs per 100×100
+    /// columns. Since Step 2.2 no trees exist below `SEA_LEVEL + 3`, so the
+    /// counts are dry-land densities only (a drop vs the pre-2.2 world, where
+    /// submerged columns also carried trees). Prints the measured values and
+    /// asserts loose ranges with headroom — density balance is a playtest
+    /// observation, not an executor tuning target.
+    #[test]
+    fn tree_density_per_biome() {
+        let mut terrain = Terrain::with_seed(42);
+        // Chunks (-2..2)² cover world columns [-128, 128)² — 16 chunks.
+        for cx in -2..2 {
+            for cz in -2..2 {
+                terrain.chunk_voxels(cx, cz);
+            }
+        }
+
+        let biome_index = |b: map::Biome| match b {
+            map::Biome::Plains => 0,
+            map::Biome::Forest => 1,
+            map::Biome::Taiga => 2,
+            map::Biome::Desert => 3,
+            map::Biome::Mountains => 4,
+        };
+        let names = ["plains", "forest", "taiga", "desert", "mountains"];
+        let mut area = [0_u64; 5];
+        let mut logs = [0_u64; 5];
+
+        // Denominator: biome area over the whole region.
+        for wx in -128..128 {
+            for wz in -128..128 {
+                area[biome_index(map::column_at(&terrain, wx, wz).biome)] += 1;
+            }
+        }
+
+        // Numerator: every trunk log voxel in the generated chunks, attributed
+        // to the biome of its own column (LogTop variants are never stamped by
+        // trees.rs, so the three Log ids are exactly the trunks).
+        let is_trunk = |id: u8| {
+            id == material::Material::OakLog as u8
+                || id == material::Material::BirchLog as u8
+                || id == material::Material::SpruceLog as u8
+        };
+        for cx in -2..2 {
+            for cz in -2..2 {
+                let voxels = terrain.get_voxels(cx, cz).unwrap();
+                let bytes = voxels.as_bytes();
+                for (i, &byte) in bytes.iter().enumerate() {
+                    if !is_trunk(byte) {
+                        continue;
+                    }
+                    // blocks layout: ((x * CHUNK_SIZE + z) * WORLD_HEIGHT + (y - WORLD_FLOOR))
+                    let xz = i / voxels::WORLD_HEIGHT as usize;
+                    let wx = cx * CHUNK_SIZE + (xz / CHUNK_SIZE as usize) as i32;
+                    let wz = cz * CHUNK_SIZE + (xz % CHUNK_SIZE as usize) as i32;
+                    logs[biome_index(map::column_at(&terrain, wx, wz).biome)] += 1;
+                }
+            }
+        }
+
+        for (i, name) in names.iter().enumerate() {
+            let density = if area[i] > 0 {
+                logs[i] as f64 * 10_000.0 / area[i] as f64
+            } else {
+                0.0
+            };
+            println!(
+                "TREES {name}: {} logs over {} columns = {:.1} per 100x100",
+                logs[i], area[i], density
+            );
+        }
+
+        // Structural: trees are never stamped in desert or mountain columns.
+        assert_eq!(logs[3], 0, "desert columns must carry no tree logs");
+        assert_eq!(logs[4], 0, "mountain columns must carry no tree logs");
+
+        // Loose density bounds with headroom over the measured seed-42 values
+        // (plains 4.8, forest 33.1, taiga 17.4 per 100x100; the origin window
+        // is mountain-heavy and the >0.5 slope filter removes ~75% of
+        // tree-eligible cells, so absolute density is low — balance is a
+        // playtest observation, not an executor target). Bounds catch
+        // catastrophic drift only: zero trees or an order-of-magnitude blowup.
+        let density = |i: usize| {
+            if area[i] > 0 {
+                logs[i] as f64 * 10_000.0 / area[i] as f64
+            } else {
+                0.0
+            }
+        };
+        assert!(
+            (1.0..=60.0).contains(&density(0)),
+            "plains density {:.1} outside 4.8 headroom bounds",
+            density(0)
+        );
+        assert!(
+            (5.0..=200.0).contains(&density(1)),
+            "forest density {:.1} outside 33.1 headroom bounds",
+            density(1)
+        );
+        assert!(
+            (3.0..=150.0).contains(&density(2)),
+            "taiga density {:.1} outside 17.4 headroom bounds",
+            density(2)
+        );
+    }
+
     /// FNV-1a 64 over a chunk's raw voxel bytes — the consolidation golden hash.
     fn fnv1a_64(bytes: &[u8]) -> u64 {
         let mut hash: u64 = 0xcbf29ce484222325;
