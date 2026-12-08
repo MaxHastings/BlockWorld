@@ -25,6 +25,7 @@ pub enum Material {
     BirchLeaves,
     BirchLogTop,
     Water,
+    Torch,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,7 +53,7 @@ pub enum BlockClass {
 pub const WIND_AMPLITUDE: [f32; 2] = [0.045, 0.025];
 
 impl Material {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::GrassTop,
         Self::GrassSide,
         Self::Dirt,
@@ -77,6 +78,7 @@ impl Material {
         Self::BirchLeaves,
         Self::BirchLogTop,
         Self::Water,
+        Self::Torch,
     ];
 
     pub fn class(self) -> BlockClass {
@@ -84,7 +86,9 @@ impl Material {
             Self::TallGrass | Self::Dandelion | Self::OxeyeDaisy | Self::Cornflower => {
                 BlockClass::Plant
             }
-            Self::SpruceLeaves | Self::OakLeaves | Self::BirchLeaves => BlockClass::Cutout,
+            Self::SpruceLeaves | Self::OakLeaves | Self::BirchLeaves | Self::Torch => {
+                BlockClass::Cutout
+            }
             Self::Water => BlockClass::Liquid,
             _ => BlockClass::Opaque,
         }
@@ -99,6 +103,9 @@ impl Material {
     }
 
     pub fn shadow_policy(self) -> ShadowPolicy {
+        if self == Self::Torch {
+            return ShadowPolicy::None;
+        }
         match self.class() {
             BlockClass::Plant | BlockClass::Liquid => ShadowPolicy::None,
             BlockClass::Cutout => ShadowPolicy::AlphaTested,
@@ -132,6 +139,7 @@ impl Material {
             21 => Self::BirchLeaves,
             22 => Self::BirchLogTop,
             23 => Self::Water,
+            24 => Self::Torch,
             _ => Self::Stone,
         }
     }
@@ -139,7 +147,7 @@ impl Material {
 
 // Layer order matches Material. Keep the supplied images intact: the GPU
 // texture array selects a face without baking a new atlas or tinting dirt.
-pub const TEXTURES: [&[u8]; 24] = [
+pub const TEXTURES: [&[u8]; 25] = [
     include_bytes!("../../res/blocks/grass_carried.png"),
     include_bytes!("../../res/blocks/grass_side_carried.png"),
     include_bytes!("../../res/blocks/dirt.png"),
@@ -164,6 +172,7 @@ pub const TEXTURES: [&[u8]; 24] = [
     include_bytes!("../../res/blocks/leaves_birch_cutout.png"),
     include_bytes!("../../res/blocks/log_birch_top.png"),
     include_bytes!("../../res/blocks/water.png"),
+    include_bytes!("../../res/blocks/torch.png"),
 ];
 
 #[cfg(test)]

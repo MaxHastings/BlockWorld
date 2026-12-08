@@ -13,8 +13,8 @@ cargo test --release    # must be all green
 - One test filter at a time for `--nocapture` runs (tooling constraint)
 - Perf ring benchmark (`profile_worker_persistent_cache_vs_fresh` in `voxel_mesh.rs`,
   `#[ignore]`d — timing-sensitive under parallel load) run standalone:
-  `cargo test --release profile_worker -- --nocapture`; record in the phase design
-  doc and compare against `TECHNICAL.md` budgets
+  `cargo test --release profile_worker -- --ignored --nocapture`; record in the
+  phase design doc and compare against `TECHNICAL.md` budgets
 
 ## Test categories
 

@@ -79,8 +79,8 @@ worker transport — dissolved by mesh-time derivation, see below), audit §3/§
 - [x] S1: generation perf prep — hoist the andesite warp per column (behavior-identical)
 - [x] S2: bedrock floor + 3D-noise cave carving + tests
 - [x] S3: mesh-time skylight + per-face vertex light + shader brightness + tests
-- [ ] S4: torch block + block-light BFS + hotbar 10 slots + tests
-- [ ] S5: README + docs updates
+- [x] S4: torch block + block-light BFS + hotbar 10 slots + tests
+- [x] S5: README + docs updates
 
 ## Parallelization
 
@@ -111,3 +111,9 @@ All slices are class S (coupled generation/mesher/shader) → serial, orchestrat
   plants get full skylight. Worker 79.1 ms/chunk (light ~13 ms). Timing
   benchmark marked #[ignore] (flaky under parallel-suite load). Known v1
   limits: diagonal corner seams, no light spread through water. 66 tests green.
+- Dec 2026: S4-S5 complete. Torch: cutout material with a mostly-transparent
+  procedural texture, no shadow casting; block light seeds at 14 and decays one
+  per block through air (ChunkVoxels tracks torch positions; stale entries are
+  skipped by re-checking the material). Hotbar is 10 slots (keys 1-9, 0: torch,
+  water). v1 deviation: torches are solid for physics/raycast (MC torches are
+  pass-through). Worker 82.9 ms/chunk; 67 tests green.

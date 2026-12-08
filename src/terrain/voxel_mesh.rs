@@ -584,7 +584,7 @@ mod tests {
     /// neighbours every time); the "persistent" strategy mirrors the new worker
     /// (one Terrain reused across requests, with distant voxels evicted).
     /// Timing-sensitive under parallel-suite load: run standalone for perf
-    /// records with `cargo test --release profile_worker -- --nocapture`.
+    /// records with `cargo test --release profile_worker -- --ignored --nocapture`.
     #[ignore]
     #[test]
     fn profile_worker_persistent_cache_vs_fresh() {

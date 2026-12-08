@@ -204,6 +204,49 @@ pub fn compute<'a>(
         }
     }
 
+    // Block light: torches seed level 14 and decay one per block through air.
+    let mut block_queue: VecDeque<(i32, i32, i32)> = VecDeque::new();
+    for ci in 0..5 {
+        let (cx, cz) = coords[ci];
+        let chunk = chunks[ci];
+        for &(tx, ty, tz) in chunk.torches() {
+            if chunk.get(tx, ty, tz) == Material::Torch as u8 {
+                window.lights[ci][voxel_index(tx, ty, tz)] |= 14;
+                block_queue.push_back((cx * CHUNK_SIZE + tx, ty, cz * CHUNK_SIZE + tz));
+            }
+        }
+    }
+    while let Some((wx, wy, wz)) = block_queue.pop_front() {
+        let Some((ci, lx, lz)) = window.locate(wx, wz) else {
+            continue;
+        };
+        let level = (window.lights[ci][voxel_index(lx, wy, lz)] & 0xF) as i32;
+        if level < 2 {
+            continue;
+        }
+        for (dx, dy, dz) in NEIGHBORS {
+            let nx = wx + dx;
+            let ny = wy + dy;
+            let nz = wz + dz;
+            let Some((nci, nlx, nlz)) = window.locate(nx, nz) else {
+                continue;
+            };
+            if ny < WORLD_FLOOR || ny >= WORLD_CEIL {
+                continue;
+            }
+            if window.chunks[nci].get(nlx, ny, nlz) != AIR {
+                continue;
+            }
+            let index = voxel_index(nlx, ny, nlz);
+            let n_block = (window.lights[nci][index] & 0xF) as i32;
+            if n_block < level - 1 {
+                window.lights[nci][index] =
+                    (window.lights[nci][index] & !0xFu8) | ((level - 1) as u8);
+                block_queue.push_back((nx, ny, nz));
+            }
+        }
+    }
+
     window
 }
 
@@ -279,5 +322,28 @@ mod tests {
         assert_eq!(light.light_at(8, -5, 5) >> 4, 12);
         assert_eq!(light.light_at(12, -5, 5) >> 4, 8);
         assert_eq!(light.light_at(20, -5, 5), 0);
+    }
+
+    #[test]
+    fn torch_lights_the_dark() {
+        let mut ground = ChunkVoxels::new();
+        for x in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                for y in WORLD_FLOOR..=0 {
+                    ground.set(x, y, z, Material::Stone as u8);
+                }
+            }
+        }
+        // A small cave at y=-5 with a torch in its west end.
+        for x in 5..=8 {
+            ground.set(x, -5, 5, AIR);
+        }
+        ground.set(5, -5, 5, Material::Torch as u8);
+        let [north, south, west, east] = empty_window();
+        let light = compute(&ground, &north, &south, &west, &east, 0, 0);
+        assert_eq!(light.light_at(5, -5, 5) & 0xF, 14);
+        assert_eq!(light.light_at(6, -5, 5) & 0xF, 13);
+        assert_eq!(light.light_at(8, -5, 5) & 0xF, 11);
+        assert_eq!(light.light_at(20, -5, 5) & 0xF, 0);
     }
 }

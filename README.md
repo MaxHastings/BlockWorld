@@ -33,7 +33,7 @@ The same commands work on macOS and Windows. The first build downloads dependenc
 | Space | Jump while walking; hold to swim up in water |
 | Left Click | Break the targeted block |
 | Right Click | Place the selected block |
-| 1-9 | Select block material (grass, dirt, stone, sand, gravel, oak log, spruce log, spruce leaves, water) |
+| 1-9, 0 | Select block material (grass, dirt, stone, sand, gravel, oak log, spruce log, spruce leaves, torch, water) |
 | R | Generate a new landscape |
 | F5 / F9 | Save / load the viewpoint file |
 | P | Pause or resume the sun and shadow movement |

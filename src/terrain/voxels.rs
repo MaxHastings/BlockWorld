@@ -24,6 +24,9 @@ pub struct ChunkVoxels {
     blocks: Vec<u8>,
     /// Highest non-air Y per column; air cells at or above it read as open sky.
     tops: [i32; (CHUNK_SIZE * CHUNK_SIZE) as usize],
+    /// Local positions of torch voxels; may include stale entries after
+    /// breaking, which light computation skips by re-checking the material.
+    torches: Vec<(i32, i32, i32)>,
 }
 
 impl ChunkVoxels {
@@ -33,6 +36,7 @@ impl ChunkVoxels {
         Self {
             blocks: vec![AIR; size],
             tops: [WORLD_FLOOR; (CHUNK_SIZE * CHUNK_SIZE) as usize],
+            torches: Vec::new(),
         }
     }
 
@@ -70,12 +74,20 @@ impl ChunkVoxels {
             }
             self.tops[column] = lower.max(WORLD_FLOOR);
         }
+        if material == Material::Torch as u8 {
+            self.torches.push((x, y, z));
+        }
     }
 
     /// Highest non-air Y in the column (WORLD_FLOOR when the column is all air).
     #[inline]
     pub fn top(&self, x: i32, z: i32) -> i32 {
         self.tops[(x * CHUNK_SIZE + z) as usize]
+    }
+
+    /// Local positions of torch voxels (may include stale entries).
+    pub fn torches(&self) -> &[(i32, i32, i32)] {
+        &self.torches
     }
 
     /// Check if a position is solid (not air, not liquid).

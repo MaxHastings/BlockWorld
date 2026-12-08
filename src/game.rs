@@ -110,7 +110,8 @@ impl Game {
             KeyCode::Digit6 => self.selected_material = 17, // OakLog
             KeyCode::Digit7 => self.selected_material = 11, // SpruceLog
             KeyCode::Digit8 => self.selected_material = 13, // SpruceLeaves
-            KeyCode::Digit9 => self.selected_material = 23, // Water
+            KeyCode::Digit9 => self.selected_material = 24, // Torch
+            KeyCode::Digit0 => self.selected_material = 23, // Water
             _ => {}
         }
     }
