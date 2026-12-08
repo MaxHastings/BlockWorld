@@ -281,8 +281,10 @@ Order matters. **Steps 1–2 are the playtest blockers** (the owner's two
 complaints) and have hard acceptance criteria. Steps 3–5 follow. Each item is
 one commit; the tree builds and tests green after every commit, so an interrupted
 run leaves a committed, buildable tree. "Verify" = automated headless checks the
-executor runs. Class S (coupled) items stay with the orchestrator per
-`docs/PROCESS.md`. **Correction (critic round 1):** Steps 1 and 2 do *not* touch
+executor runs. Class S (coupled) items are never fanned out into parallel
+worktrees — per `docs/PROCESS.md` they run serially under a single owner; for this
+plan the executor **is** that single owner and works the steps in §6 item 8's
+order. **Correction (critic round 1):** Steps 1 and 2 do *not* touch
 disjoint files — both modify `walk_support` (`src/terrain.rs`; Step 1 makes its
 ungenerated-chunk fallback foot-aware, Step 2a adds the step epsilon to its scan
 start) and both touch `src/game.rs`. They are class S and **must be serialized**
@@ -298,10 +300,13 @@ speeds) and **161–178 ms at cold spawn** (`src/game.rs:147`,
 
 **Fix strategy (REFACTOR, not rewrite).** Move voxel generation off the main
 thread. Add a **dedicated voxel-generation worker** mirroring the mesher worker
-pattern in `src/render/chunks.rs`: the main thread sends "ensure the voxel window
-around player position P (radius 1, generation G)"; the worker generates
-`ChunkVoxels` and returns them over a channel; the main thread inserts received
-chunks with `try_recv` (non-blocking) into the main `Terrain` cache. Remove the
+pattern in `src/render/chunks.rs` — it lives in a new module
+`src/voxel_stream.rs` (see Files touched): the main thread sends "ensure the voxel
+window around player position P (radius 1, generation G)"; the worker generates
+`ChunkVoxels` **one chunk at a time, nearest-first** (mirroring the mesher worker,
+so the player's own chunk never queues behind distant ones) and returns them over
+a channel; the main thread inserts received chunks with `try_recv` (non-blocking)
+into the main `Terrain` cache. Remove the
 synchronous `ensure_area_around` call from the hot path. Physics keeps the
 heightmap fallbacks (`src/terrain.rs:212-223`, `313-335`) for chunks not yet
 generated.
@@ -344,10 +349,13 @@ a below-surface player hovers/steps instead of teleporting to the surface (exact
 semantics are the executor's choice; the invariant is "no upward clamp beyond a
 step"). Acceptance criterion 3 below measures it.
 
-**Files touched:** `src/game.rs` (remove sync ensure from `update`),
-`src/terrain.rs` (or a new `src/voxel_stream.rs` for the worker), `src/main.rs`
-(wiring, if needed). Do **not** touch the mesher worker protocol or the
-generation algorithm.
+**Files touched:** new `src/voxel_stream.rs` (worker + channels, mirroring
+`src/render/chunks.rs`'s request/result/`try_recv` structure), `src/game.rs`
+(remove the sync `ensure_area_around` call from `update`; drain received chunks
+with `try_recv` and insert them into the `Terrain` cache), `src/main.rs`
+(wiring, if needed), `docs/TECHNICAL.md` (record the added ~21 ms/chunk
+generation CPU on the second core). Do **not** touch the mesher worker protocol
+or the generation algorithm.
 
 **Automated acceptance criteria (headless):**
 1. **Movement-sim stall budget** (new test): drive `Game::update` at 60 fps across
@@ -364,19 +372,35 @@ generation algorithm.
    frame the player's feet stay at or above `walk_support` (never below the world
    floor, never through bedrock). Pick a path clear of trees, or strafe around them;
    a 2-block ledge is a legitimate block, not a failure.
-3. **Never clamped upward (critic round 1):** in the cold-cache sims at all three
-   speeds, the player's `position.y` never jumps up to the surface from below —
-   upward movement per frame is bounded by `max_step_height` (a single step; + the
-   step epsilon once Step 2a lands), i.e. no teleport via the heightmap fallback.
-   Add a cave/shaft-descent case: descend from a cold cache and assert the player
-   is not clamped up to the surface.
+3. **Never clamped upward (critic round 1; measurement pinned in round 2):** in
+   the cold-cache sims at all three speeds, assert **per frame** that
+   `position.y − previous-frame position.y ≤ MAX_STEP_HEIGHT` (inclusive; becomes
+   `MAX_STEP_HEIGHT + STEP_EPSILON` once Step 2a lands). Two setup details keep the
+   bound honest: drive the flight sims **horizontally at constant y** — fly mode
+   moves position directly (`src/game.rs:230-238`) and a legitimate 200 m/s ascent
+   climbs ~3.3 m/frame, violating the bound for the wrong reason. Walking-mode
+   vertical motion is already bounded by design: falls are downward, auto-step
+   climbs rise exactly one step (`= MAX_STEP_HEIGHT`, allowed by the inclusive
+   bound), swim rise is ~0.07 m/frame at 60 fps — so only a heightmap-fallback
+   clamp (a multi-block upward jump to the surface, an order of magnitude over the
+   bound) can violate it. Add a cave/shaft-descent case: descend from a cold cache
+   into a dug shaft (craft it with `set_voxel`, or use the owner's pocket at
+   (715, 634)) and apply the same per-frame bound — the player must never be
+   clamped up to the surface while the chunk is ungenerated.
 4. **Edits reach physics:** after a `set_voxel` edit inside the player's chunk, the
    next `is_solid`/`walk_support` query reflects it within ≤2 frames. **Mechanism
-   (critic round 1):** `set_voxel` already updates the edit map and any cached
-   chunk; for chunks still in flight, the main thread must replay edits newer than
-   the worker request onto the received `ChunkVoxels` at insert time (or re-send
-   the edit map), so a dig during the ~21 ms generation window is not lost. The test
-   must cover an edit made *while* the chunk is ungenerated.
+   (pinned, critic round 2):** the voxel worker generates **clean** voxels via the
+   same pure `generate_chunk` — no edits travel to the worker, and no edit
+   versioning is needed. At insert time the main thread replays the **entire
+   current edit map** onto the received `ChunkVoxels` before caching — exactly the
+   replay `Terrain::chunk_voxels` already performs at generation time
+   (`src/terrain.rs:187-197`); replaying the whole map is idempotent and cheap
+   (the owner's world has 18 edits). `is_solid` already consults the live edit map
+   for ungenerated chunks (`src/terrain.rs:218`), so a dig is visible to collision
+   immediately; the ≤2-frame window is what lets `walk_support` see the edit once
+   the chunk is inserted, so a dig during the ~21 ms generation window is never
+   lost. The test must cover an edit made *while* the chunk is ungenerated (dig
+   mid-flight, then assert physics reflects it within ≤2 frames).
 5. **Existing 130 tests green; golden dry-chunk hashes unchanged**; **both** worker
    benchmarks ≤ 110 ms/chunk: re-measure the mesher `profile_worker` (~105.8 ms)
    and add a voxel-worker generation benchmark (~21 ms expected).
@@ -427,22 +451,26 @@ body **at the lifted feet level** for solid intersection — block if it
 intersects. `walk_support` applies the same epsilon to its scan start
 (`src/terrain.rs:325`). Place `STEP_EPSILON` in one module (not duplicated).
 Keep `MAX_STEP_HEIGHT` / `WATER_STEP_HEIGHT` unchanged (feel constants).
-**Open design choice (critic round 1):** the destination AABB spans up to 2×2
-columns; the plan says "the candidate lift at the destination" but does not say
-which column sets it. The critic's working implementation takes the **max support
-across all destination columns** (capped by the step limit, so a tall column's
-over-limit top is never used) and passes every test — the executor may choose
-another rule, but must pin it down and let the sweep + invariants decide.
+**Lift-column rule — DECIDED (critic round 1's working implementation, settled in
+round 2):** the destination AABB spans up to 2×2 columns; the candidate lift is the
+**max support across all destination columns**, capped by the step limit (so a tall
+column's over-limit top is never used). This is the rule the critic's working
+implementation used and it passes every test; implement this rule, and let the
+epsilon sweep + never-embedded + sheer-cliff invariants act as the safety net that
+confirms it.
 
 **Files touched:** `src/game.rs` (`can_occupy`), `src/terrain.rs`
 (`walk_support`). Do not change physics constants or the fly path.
 
 **Automated acceptance criteria (headless):**
 1. **Epsilon sweep** (new test): for every height y in −100..=100, craft a
-   1-block step and walk up it; assert the player climbs (no permanent stuck).
-   (Current code sticks at y ∈ **{3, 63}** — critic-measured at both dt=0.05 and
-   60 fps; heights 4/64 snap below the integer but stay climbable, so the sweep
-   must not expect them to fail pre-fix.)
+   1-block step and walk up it; assert the player climbs (no permanent stuck). Run
+   at **both timesteps** (dt=0.05 and 60 fps). **Pre-fix expectation (critic round
+   1):** current code sticks at exactly y ∈ **{3, 63}** — heights 4 and 64 snap
+   below the integer but the `feet + 1.0` step-limit addition rounds back up, so
+   they stay climbable. If the sweep reports a failure at 4 or 64, the test scene
+   is mis-built (wrong step geometry or wrong feet level), not a real stuck.
+   **Post-fix:** the sweep must report **0 stuck heights** at both timesteps.
 2. **Sheer-cliff invariant** (new test): swim into a 4-block sheer cliff from
    water; assert the player **never enters the cliff column, never embedded, and
    never reaches the cliff top** (stays in the water). Replaces the masked
@@ -532,6 +560,8 @@ catch D2).
 
 **Commit sketch:** `Add real-terrain underground scenario tests`.
 
+**Rollback:** `git revert` (test-only commit).
+
 **Sizing:** ~0.25 day.
 
 ### Step 3 — Teardown: remove the dead legacy code (owner-gated)
@@ -567,6 +597,8 @@ reference is gone or kept.
 fields` (split into two commits if the owner wants the Java kept).
 
 **Sizing:** ~0.25 day. Low risk. **Owner gate:** Java deletion needs sign-off.
+**Rollback:** `git revert` the commit(s); the Java files survive in git history
+either way.
 
 ### Step 4 — Render/streaming perf (GATED on `--profile` measurement)
 
@@ -600,7 +632,8 @@ benchmark ≤ 110 ms; 130 tests green.
 measured).
 
 **Sizing:** ~0.5–1 day, **conditional**. **Do not begin without the H-task
-measurement.**
+measurement.** **Rollback:** `git revert`; skipping the step entirely is also a
+safe outcome.
 
 ### Step 5 — Docs reconciliation and final verification
 
@@ -622,6 +655,8 @@ warning-free, `cargo test --release` all green (130 + every new test), worker
 benchmark ≤ 110 ms, golden hashes unchanged, determinism green.
 
 **Commit sketch:** `Reconcile docs with the master-plan fixes`.
+
+**Rollback:** `git revert` (docs-only).
 
 **Sizing:** ~0.25 day.
 
@@ -789,3 +824,29 @@ AO darkness, steep-slope bounce, `FLOOR_LEVEL` exact value, biome balance.
   movement-sim tree-obstacle feasibility note, and the never-embedded heightmap
   false-positive caveat. "No rewrite" verdict re-examined and upheld. Tree left
   clean (probes removed; only this file revised); 130 tests green.
+- Critic round 2: light unambiguity pass — no settled decision re-opened, no code
+  touched. Verified as landing cleanly: the Step 1 worker design (dedicated
+  duplicating worker, both workers ≤ 110 ms/chunk acceptance, TECHNICAL.md record),
+  the Steps 1/2 class-S serialization (no parallel-worktree text), the Step 3
+  owner-gated split with a non-blocking Vertex-trim half, the Step 4 `--profile`
+  gate, the never-embedded false-positive caveat, and the global numbers
+  (63–80 ms crossings, 161–178 ms spawn, ~21 ms/chunk generation, 105.8 ms mesher,
+  porosity 8.25%, stuck set {3,63}, world height 304 — internally consistent; the
+  103.7 vs 105.8 ms mesher figures are writer vs critic re-measurements of the same
+  quantity, correction recorded in the D1 verdict). Fixed: pinned the voxel worker
+  to a new `src/voxel_stream.rs` (was "terrain.rs or a new module") with nearest-
+  first ordering, one chunk at a time, and added `docs/TECHNICAL.md` to Step 1's
+  files touched; made the never-clamped criterion measurable per frame
+  (`Δposition.y ≤ MAX_STEP_HEIGHT`, `+STEP_EPSILON` after 2a; flight sims driven
+  horizontally at constant y so a legitimate 200 m/s ascent cannot violate the
+  bound; shaft-descent case uses the same bound); pinned the edit-replay mechanism
+  (worker generates clean voxels via the pure `generate_chunk`; main thread replays
+  the entire edit map at insert — idempotent, no edit versioning needed; `is_solid`
+  already sees edits live via the edit map, so the ≤2-frame window governs
+  `walk_support`); pinned Step 2a's lift-column rule (max support across all
+  destination columns, step-limit-capped — settled, not an open choice); sharpened
+  the epsilon sweep (pre-fix stuck is exactly {3,63}; a 4/64 failure means a
+  mis-built scene; post-fix must report 0 stuck heights at both timesteps);
+  clarified the class-S sentence so the executor is the single serial owner; and
+  added the missing rollback one-liners to Steps 2c/3/4/5. Tree left clean (only
+  this file revised).
