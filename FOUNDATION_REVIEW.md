@@ -1,5 +1,8 @@
 # Foundation review (2026-09-24)
 
+Status: HISTORICAL (pre-rebuild) — retained as a reference; superseded by the
+consolidated build (`docs/CONSOLIDATION_PLAN.md`, `docs/ARCHITECTURE.md`).
+
 The playable implementation is Rust. The Java project remains a reference and
 its existing launcher change is included in this branch; visual and simulation
 findings below concern the active Rust game.

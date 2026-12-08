@@ -1,5 +1,8 @@
 # Visual direction
 
+Status: HISTORICAL (pre-rebuild) — retained as a reference; current look lives
+in the code and `docs/GEN_NOTES.md`.
+
 BlockWorld should read as a block-built alpine landscape from both walking and
 flight views. Large landforms and material zones should be clear before small
 texture details become visible.
