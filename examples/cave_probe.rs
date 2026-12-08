@@ -31,6 +31,7 @@
 #[path = "../src/terrain.rs"]
 mod terrain;
 
+use noise::NoiseFn;
 use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
@@ -363,6 +364,18 @@ fn main() {
     }
 
     let mut terrain = Terrain::with_seed(seed);
+    // Legacy tunnel-band noise (removed from generation by cave-system S2).
+    // Sampled here with the same seed derivation and coordinates the
+    // pre-redesign generator used, so baseline attribution stays comparable;
+    // src/terrain.rs no longer carries the fn (it is dead crate-side).
+    let legacy_cave_noise = noise::Perlin::new(seed.wrapping_add(12345));
+    let tunnel_noise_at = |wx: i32, wy: i32, wz: i32| -> f64 {
+        legacy_cave_noise.get([
+            wx as f64 / 65.0 + 311.0,
+            wy as f64 / 45.0 - 173.0,
+            wz as f64 / 65.0 + 97.0,
+        ])
+    };
     let mut chunks: HashMap<(i32, i32), ChunkVoxels> = HashMap::new();
     let gen_start = Instant::now();
     for cx in cx0..=cx1 {
@@ -451,7 +464,7 @@ fn main() {
         for wz in (wz0..=wz_end).step_by(4) {
             for wy in (WORLD_FLOOR + 1..=60).step_by(8) {
                 let c = terrain.cave_cavern_noise(wx, wy, wz);
-                let t = terrain.cave_tunnel_noise(wx, wy, wz);
+                let t = tunnel_noise_at(wx, wy, wz);
                 cavern_sum += c;
                 cavern_sq += c * c;
                 tunnel_sum += t;
@@ -550,7 +563,7 @@ fn main() {
                         }
                         if attribute {
                             let cavern = terrain.cave_cavern_noise(wx, wy, wz);
-                            let tunnel = terrain.cave_tunnel_noise(wx, wy, wz);
+                            let tunnel = tunnel_noise_at(wx, wy, wz);
                             if cavern > CAVERN_THRESHOLD {
                                 out.attrib_cavern += 1;
                             } else if tunnel.abs() < TUNNEL_THRESHOLD {
@@ -692,7 +705,7 @@ fn main() {
                 while let Some(cur) = queue.pop_front() {
                     let (px, py, pz) = region.decode(cur);
                     let cavern = terrain.cave_cavern_noise(px, py, pz);
-                    let tunnel = terrain.cave_tunnel_noise(px, py, pz);
+                    let tunnel = tunnel_noise_at(px, py, pz);
                     if cavern > CAVERN_THRESHOLD {
                         c_cav += 1;
                     } else if tunnel.abs() < TUNNEL_THRESHOLD {

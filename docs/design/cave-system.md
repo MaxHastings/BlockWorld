@@ -1219,3 +1219,59 @@ measured 0) — corrected (§1.2).
   weaken rule (§4.6); slice chain S1→S2→S3→S4/S4a→S5→S6 (§9); QA floor incl.
   Simplicity pillar (§7.4); commit sketches + rollback per slice; interrupted-
   run safety (§11); §1 histogram/pocket/depth arithmetic (sums check out).
+- 2026-12-08 (executor, S1): hardened `examples/cave_probe.rs` per the pinned
+  S1 list: dual cave-cell definitions (crust-bound `y <= height-3` + surface
+  `y <= height`, §7.3 caveat), per-region entrance counts + global density
+  with the two-sided loud gate (`--gate-entrances`: cap <= 1/64 columns AND
+  floor >= 1 opening in >= 60% of region tiles), cave-level border air pairs
+  separated from sky pairs with the loud gate (`--gate-seamless`), §7.2 target
+  annotations (report-only by default — the probe reports every metric at every
+  tuning step and never over-claims), mesh vertex counts behind
+  `--mesh-stats` (the §6.2 face-count seam). Pre-redesign baselines recorded
+  under `docs/design/cave-baselines/` (one file per window; owner window with
+  shaft + slice-z, seed 42, seed 987654) — every §1 figure reproduced exactly
+  (porosity 8.25% = 465,236/5,641,226; 14,881 comps; largest 50.3%; pockets
+  18.27%; sky-reach 0.00%; entrances 0; shaft box 0 cave cells, nearest
+  (718,36,619) 15.4 blocks; seed 42 19,155/49.7%; seed 987654 11,248/58.7%).
+  Interpretation choice recorded (spec left the region sampling to guesswork
+  for sub-region windows): all three pinned windows are 3×3 chunks, so none
+  fully contains a 4×4-chunk region; entrance-region sampling therefore uses
+  window-aligned 4×4-chunk tiles with a partial tile counting as one region.
+  The cap side binds as the spec predicts. Commit `e7deff4` (cites the
+  DECISIONS #27 waiver, this run's authorization).
+- 2026-12-08 (executor, S2): replaced the tunnel noise band with deterministic
+  region-seeded carver-worm networks per §3.1, implementing the PINNED
+  step-budget invariants exactly: MAX_WALK_STEPS = 200 TOTAL per carver system
+  (trunk + descendants), <= 1 block per step per coordinate, exactly one
+  branch level (children spawn no further branches) — the 3×3-region
+  enumeration envelope is exact (reach <= 200 < 256 = region width). Cavern
+  noise mechanism unchanged; threshold retuned per the S2 commit sketch
+  ("retune cavern volume"). Carve ceiling stays `height - 3` at all times
+  (sealed interim state; entrances come in S3). Tuning attempts on the owner
+  window (depth-8 columns / porosity; shallow-first priority order):
+  (fraction 0.25, threshold 0.53) defaults → 13.1% / 5.18%; (0.35, 0.53) →
+  13.3% / 5.17%; (0.35, 0.50) → 14.4% / 6.33%; (0.5, 0.48) → 15.5% / 7.15%;
+  (0.5, 0.46) → 16.4% / 8.06% (shallow PASS but porosity over the 4-8% band);
+  CHOSEN (0.6, 0.47) → 16.1% / 7.59% — both targets met, no concession fired.
+  Final owner-window numbers: porosity 7.59% (design band 4-8%), components
+  14,881 → 256, largest 32.7%, pockets 0.23% (<= 5% PASS — no escalation),
+  depth-8 columns 16.1% (>= 16% PASS — no concession), entrances 0 and
+  reachability 0.00% (sealed state — S3 opens them). Cross-checks reported:
+  seed 42 porosity 7.25% / depth-8 15.3% / pockets 0.26%; seed 987654
+  porosity 8.41% / depth-8 14.4% / pockets 0.33% — the 987654 porosity sits
+  slightly above the 4-8% design band at the tuned constants; reported, not
+  gated (the band is tuned on the owner window; the standing 3-12% guard is
+  green everywhere). Envelope-proof acceptance pair (HARD): new
+  `generation_order_does_not_change_voxels` (forward/reverse/shuffled × 3
+  seeds, byte-identical) green + `--gate-seamless` exit 0 on all three
+  windows (cave-level border pairs contiguous across every internal border).
+  Generation worker 17.9 ms/chunk measured standalone (baseline 16.6; budget
+  110; the ~40 ms trigger was not reached). Face-count delta (§6.2): owner
+  window terrain verts 5,039,154 → 2,079,072 (−58.7%; seed 42 −57.6%, seed
+  987654 −53.2%) — deleting the thin tunnel sheets removed more faces than
+  the worm corridors added, so mesher headroom improved (sustained mesher
+  benchmark measured at S3 per §4.5, not deferred to S4). Golden hashes
+  re-baselined in the same commit per §7.5: DECISIONS #29 recorded, guard
+  comment reworded, new baseline asserted ((0,1) 0xe8a5d6290b9e9b42, (1,1)
+  0xfb8932f6797601c5). CI gates green at the commit (141 passed, 2 ignored —
+  the new order-independence test is the +1).

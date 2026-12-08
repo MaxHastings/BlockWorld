@@ -234,3 +234,18 @@ below is recorded here and can be vetoed at any time.
     transient test failure was observed during the cleanup gate and did not
     reproduce on two reruns (BUG-016, open). fmt passes; clippy passes on all
     tracked code.
+
+29. **Golden chunk hashes re-baselined for the cave redesign (cave-system S2).**
+    The carver-worm networks replace the tunnel noise band, so the dry-guard
+    chunk hashes at seed 42 ((0, 1), (1, 1)) drift intentionally — caves live
+    inside the dry-guard chunks too (spec §7.5 anticipated this: the re-baseline
+    lands with S2, not S6, or S2's own tree-green fails). New baseline asserted
+    by `golden_chunk_hashes_guard_consolidation`: (0, 1) `0xe8a5d6290b9e9b42`,
+    (1, 1) `0xfb8932f6797601c5` (consolidation-era values were
+    `0x1efcdb3b90ab489b` / `0x2348c4b0929c2357`). The guard's stale comment
+    ("MUST stay identical through Steps 2–7") is reworded to cite this entry;
+    after re-pointing it resumes catching unintended drift, so its protective
+    purpose holds (the dry-guard precedent survives — the cave deltas are
+    asserted at the new baseline with owner-visible acceptance per M3/M5).
+    Owner-visible acceptance recorded here; the cave-style decision itself
+    remains an owner playtest item (S2 playtest criteria in the design doc).

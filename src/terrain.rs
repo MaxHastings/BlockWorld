@@ -175,15 +175,6 @@ impl Terrain {
             .get([x as f64 / 42.0, y as f64 / 30.0, z as f64 / 42.0])
     }
 
-    /// Raw tunnel noise; caves carve near its zero band.
-    pub fn cave_tunnel_noise(&self, x: i32, y: i32, z: i32) -> f64 {
-        self.cave_noise.get([
-            x as f64 / 65.0 + 311.0,
-            y as f64 / 45.0 - 173.0,
-            z as f64 / 65.0 + 97.0,
-        ])
-    }
-
     pub fn detail_hash(&self, x: i32, z: i32) -> u32 {
         let mut value =
             self.seed ^ (x as u32).wrapping_mul(0x9e3779b9) ^ (z as u32).wrapping_mul(0x85ebca6b);
@@ -466,6 +457,55 @@ mod tests {
         }
     }
 
+    /// Cave-system S2 hard acceptance — envelope-proof test pair, half 1:
+    /// chunks generated in forward, reverse, and shuffled order produce
+    /// byte-identical voxels on all three sampled windows (owner seed
+    /// 2644525440, seed 42, seed 987654). Generation order never affects
+    /// output — this kills the beta populator-order bug class and is the
+    /// standing guard for the carver envelope (TECHNICAL.md determinism
+    /// rule). The seamlessness half is the probe's cave-level border-pair
+    /// check (`--gate-seamless`).
+    #[test]
+    fn generation_order_does_not_change_voxels() {
+        let windows: [(u32, i32, i32, i32, i32); 3] = [
+            (2644525440, 10, 8, 12, 10),
+            (42, 0, 0, 2, 2),
+            (987654, 5, 5, 7, 7),
+        ];
+        for &(seed, cx0, cz0, cx1, cz1) in &windows {
+            let coords: Vec<(i32, i32)> = (cx0..=cx1)
+                .flat_map(|cx| (cz0..=cz1).map(move |cz| (cx, cz)))
+                .collect();
+            let mut forward = Terrain::with_seed(seed);
+            for &(cx, cz) in &coords {
+                forward.chunk_voxels(cx, cz);
+            }
+            let mut reverse = Terrain::with_seed(seed);
+            for &(cx, cz) in coords.iter().rev() {
+                reverse.chunk_voxels(cx, cz);
+            }
+            let mut shuffled = coords.clone();
+            shuffled.sort_by_key(|&(cx, cz)| forward.detail_hash(cx, cz));
+            let mut shuffled_terrain = Terrain::with_seed(seed);
+            for &(cx, cz) in &shuffled {
+                shuffled_terrain.chunk_voxels(cx, cz);
+            }
+            for &(cx, cz) in &coords {
+                let reference = forward.get_voxels(cx, cz).unwrap().as_bytes();
+                assert_eq!(
+                    reference,
+                    reverse.get_voxels(cx, cz).unwrap().as_bytes(),
+                    "seed {seed} chunk ({cx}, {cz}): reverse-order generation differs"
+                );
+                assert_eq!(
+                    reference,
+                    shuffled_terrain.get_voxels(cx, cz).unwrap().as_bytes(),
+                    "seed {seed} chunk ({cx}, {cz}): shuffled-order generation differs"
+                );
+            }
+        }
+    }
+
     /// Biome and ocean-fraction histogram probe (consolidation Step 2.4 / finding
     /// N8). Prints fractions and asserts loose ranges with headroom over the
     /// measured seed-42 values, so it catches catastrophic drift but not tuning
@@ -653,30 +693,35 @@ mod tests {
         hash
     }
 
-    /// Golden chunk-hash guards for the consolidation refactor (Steps 2–7).
+    /// Golden chunk-hash guards for the consolidation refactor (Steps 2–7),
+    /// re-pointed for the cave redesign (docs/design/cave-system.md §7.5).
     ///
-    /// Dry chunks (0, 1) and (1, 1) sit fully above sea level (seed-42 minimum
-    /// column heights 78 and 111), so no consolidation surface rule touches
-    /// them: their hashes MUST stay identical through Steps 2–7. Any drift here
-    /// is a generation regression and the executor must stop and investigate.
+    /// Dry chunks (0, 1) and (1, 1) sit fully above sea level (seed-42
+    /// minimum column heights 78 and 111), so no consolidation surface rule
+    /// touches them. Their hashes were re-baselined at cave-system S2
+    /// (DECISIONS #29): the carver-worm networks change generation inside
+    /// these chunks intentionally, exactly like the recorded ocean deltas.
+    /// The guard now asserts the NEW baseline and resumes catching
+    /// unintended drift; any further drift is a generation regression and
+    /// the executor must stop and investigate.
     ///
-    /// Ocean chunks (-3, 3) and (-2, 3) contain submerged columns and WILL
-    /// change in Step 2.1 (sandy ocean floors). That is the documented
-    /// intentional delta, so their pre-change hashes are recorded here for the
-    /// change log but are deliberately NOT asserted as invariants.
+    /// Ocean chunks (-3, 3) and (-2, 3) contain submerged columns and
+    /// changed in Step 2.1 (sandy ocean floors); their pre-change hashes are
+    /// recorded for the change log but are deliberately NOT asserted.
     #[test]
     fn golden_chunk_hashes_guard_consolidation() {
         let mut terrain = Terrain::with_seed(42);
 
-        // Dry guards: strict, must not drift through Steps 2–7.
+        // Dry guards: strict, asserted at the cave-redesign baseline.
         let dry = [
-            ((0, 1), 0x1efcdb3b90ab489bu64),
-            ((1, 1), 0x2348c4b0929c2357u64),
+            ((0, 1), 0xe8a5d6290b9e9b42u64),
+            ((1, 1), 0xfb8932f6797601c5u64),
         ];
         for &((cx, cz), expected) in &dry {
             terrain.chunk_voxels(cx, cz);
             let voxels = terrain.get_voxels(cx, cz).unwrap();
             let hash = fnv1a_64(voxels.as_bytes());
+            println!("dry chunk ({cx}, {cz}) hash {hash:#018x}");
             assert_eq!(
                 hash, expected,
                 "dry chunk ({cx}, {cz}) drifted — generation regression"
