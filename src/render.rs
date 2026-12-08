@@ -14,7 +14,7 @@ mod scene;
 mod shadows;
 mod sky;
 
-use crate::game::Game;
+use crate::game::{BlockHighlight, Game};
 use crate::terrain::light::FULL_SKY;
 use crate::terrain::material::{BlockClass, Material, ShadowPolicy, WIND_AMPLITUDE};
 use crate::terrain::mesh::Vertex;
@@ -32,12 +32,14 @@ pub struct Renderer {
     terrain_pipeline: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
     held_pipeline: wgpu::RenderPipeline,
+    highlight_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     terrain_bind_group: wgpu::BindGroup,
     sky_bind_group: wgpu::BindGroup,
     uniform_buffer: wgpu::Buffer,
     held_buffer: wgpu::Buffer,
+    highlight_buffer: wgpu::Buffer,
     particle_buffer: wgpu::Buffer,
     particles: Vec<Particle>,
     shadow_map: ShadowMap,
@@ -204,6 +206,12 @@ impl Renderer {
         let held_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("held block buffer"),
             size: 18 * std::mem::size_of::<Vertex>() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let highlight_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("block highlight buffer"),
+            size: (HIGHLIGHT_LINE_VERTICES * std::mem::size_of::<Vertex>()) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -497,6 +505,45 @@ impl Renderer {
             multiview: None,
             cache: None,
         });
+        let highlight_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("block highlight pipeline"),
+            layout: Some(&pipeline_layout(
+                &device,
+                "highlight pipeline layout",
+                &terrain_layout,
+            )),
+            vertex: wgpu::VertexState {
+                module: &terrain_shader,
+                entry_point: Some("vs_highlight"),
+                buffers: &[vertex_layout()],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &terrain_shader,
+                entry_point: Some("fs_highlight"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::LineList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth24Plus,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview: None,
+            cache: None,
+        });
         let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("geometry directional shadow pipeline"),
             layout: Some(&pipeline_layout(
@@ -589,12 +636,14 @@ impl Renderer {
             terrain_pipeline,
             water_pipeline,
             held_pipeline,
+            highlight_pipeline,
             shadow_pipeline,
             sky_pipeline,
             terrain_bind_group,
             sky_bind_group,
             uniform_buffer,
             held_buffer,
+            highlight_buffer,
             particle_buffer,
             particles: Vec::new(),
             shadow_map,
@@ -868,6 +917,19 @@ impl Renderer {
                     pass.draw(0..mesh.vertex_count, 0..1);
                 }
             }
+            // Targeted-block highlight wireframe (consolidation Step 4 / N3):
+            // a depth-tested line list, drawn only while the highlight is active.
+            let highlight = highlight_vertices(&game.highlight);
+            if !highlight.is_empty() {
+                self.queue.write_buffer(
+                    &self.highlight_buffer,
+                    0,
+                    bytemuck::cast_slice(&highlight),
+                );
+                pass.set_pipeline(&self.highlight_pipeline);
+                pass.set_vertex_buffer(0, self.highlight_buffer.slice(..));
+                pass.draw(0..highlight.len() as u32, 0..1);
+            }
             let held = held_vertices(side_material(game.selected_material as u8) as u32, aspect);
             self.queue.write_buffer(&self.held_buffer, 0, bytemuck::cast_slice(&held));
             pass.set_pipeline(&self.held_pipeline);
@@ -990,6 +1052,53 @@ fn push_face(
     }
 }
 
+/// Builds the targeted-block highlight wireframe: the 12 cube edges as a line
+/// list. Returns an empty vec when the highlight is inactive — this is the
+/// countable seam the headless tests use. The wireframe is inflated very
+/// slightly so its lines sit just outside the block and do not z-fight.
+fn highlight_vertices(highlight: &BlockHighlight) -> Vec<Vertex> {
+    if !highlight.active {
+        return Vec::new();
+    }
+    const INFLATE: f32 = 0.005;
+    let p = highlight.position;
+    let min = [p.x - INFLATE, p.y - INFLATE, p.z - INFLATE];
+    let max = [p.x + 1.0 + INFLATE, p.y + 1.0 + INFLATE, p.z + 1.0 + INFLATE];
+    // Cube corners, indexed bottom ring (y = min) then top ring (y = max).
+    let corners = [
+        [min[0], min[1], min[2]],
+        [max[0], min[1], min[2]],
+        [max[0], min[1], max[2]],
+        [min[0], min[1], max[2]],
+        [min[0], max[1], min[2]],
+        [max[0], max[1], min[2]],
+        [max[0], max[1], max[2]],
+        [min[0], max[1], max[2]],
+    ];
+    // The 12 cube edges as vertex-index pairs.
+    const EDGES: [(usize, usize); 12] = [
+        (0, 1),
+        (1, 2),
+        (2, 3),
+        (3, 0),
+        (4, 5),
+        (5, 6),
+        (6, 7),
+        (7, 4),
+        (0, 4),
+        (1, 5),
+        (2, 6),
+        (3, 7),
+    ];
+    let mut vertices = Vec::with_capacity(HIGHLIGHT_LINE_VERTICES);
+    for &(a, b) in &EDGES {
+        for corner in [corners[a], corners[b]] {
+            vertices.push(Vertex::new(corner, [0.0, 1.0, 0.0], [0.0, 0.0], 0, 0, 3.0));
+        }
+    }
+    vertices
+}
+
 struct Particle {
     position: Vec3,
     velocity: Vec3,
@@ -999,6 +1108,9 @@ struct Particle {
 }
 
 const MAX_PARTICLES: usize = 512;
+
+/// Vertex count of the targeted-block highlight wireframe (12 cube edges x 2).
+const HIGHLIGHT_LINE_VERTICES: usize = 24;
 
 #[cfg(test)]
 mod shader_tests {
@@ -1015,6 +1127,27 @@ mod shader_tests {
         )
         .validate(&module)
         .expect("terrain and shadow WGSL should validate");
+    }
+}
+
+#[cfg(test)]
+mod highlight_tests {
+    use super::*;
+
+    #[test]
+    fn active_highlight_produces_wireframe_vertices() {
+        let mut highlight = BlockHighlight::new();
+        highlight.update(Some((Vec3::new(5.0, 10.0, 3.0), Vec3::Y)));
+        let vertices = highlight_vertices(&highlight);
+        assert_eq!(vertices.len(), HIGHLIGHT_LINE_VERTICES);
+        assert!(!vertices.is_empty());
+    }
+
+    #[test]
+    fn inactive_highlight_is_skipped() {
+        let highlight = BlockHighlight::new();
+        let vertices = highlight_vertices(&highlight);
+        assert!(vertices.is_empty(), "inactive highlight must produce no draw vertices");
     }
 }
 

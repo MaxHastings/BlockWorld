@@ -218,3 +218,23 @@ fn fs_held(input: HeldOutput) -> @location(0) vec4<f32> {
     let shade = 0.55 + 0.45 * max(dot(input.normal, vec3<f32>(0.4, 0.8, 0.45)), 0.0);
     return vec4<f32>(texel.rgb * shade, 1.0);
 }
+
+// Targeted-block highlight: a world-space wireframe outline (consolidation
+// Step 4 / finding N3). Drawn as a line list with a solid dark color, depth
+// tested but not depth-writing, and excluded from the shadow pass.
+struct HighlightOutput {
+    @builtin(position) clip_position: vec4<f32>,
+};
+
+@vertex
+fn vs_highlight(input: VertexInput) -> HighlightOutput {
+    var output: HighlightOutput;
+    let position = input.position - uniforms.camera_position.xyz;
+    output.clip_position = uniforms.view_projection * vec4<f32>(position, 1.0);
+    return output;
+}
+
+@fragment
+fn fs_highlight() -> @location(0) vec4<f32> {
+    return vec4<f32>(0.02, 0.02, 0.02, 1.0);
+}
