@@ -1390,3 +1390,41 @@ measured 0) — corrected (§1.2).
   coordinates; (5) REACHABILITY concession (DECISIONS #31): accept 13.83% on
   the owner window (cross-checks 15.70%/29.68%) or reject (revert/re-tune).
   Automated gates green at this commit — pending owner verification.
+- 2026-12-08 (executor, S4): water/ore integration rules documented + tested;
+  mesher budget re-accepted at the final S2–S3 constants. NEW AUTOMATED TESTS
+  (suite 145 → 148 passed, 2 ignored):
+  `water_stays_above_column_tops_and_out_of_caves` (§4.2/§7.3 full-window sweep:
+  325,827 water cells all above column tops and <= sea level; 345,621 sub-sea
+  cave cells stay dry AIR — the beta-faithful no-aquifer default, BUG-002/
+  DECISIONS #3; the flooded alternative stays an itemized owner option),
+  `ore_never_floating` (§4.1/§7.3 full-window sweep: 35,117 ore cells,
+  floating-in-air 0), `bedrock_floor_is_intact_full_window` (§7.3: WORLD_FLOOR
+  solid bedrock under all 73,728 columns of both sampled windows).
+  ORE EXPOSURE REPORT (report-only, §4.1 — owner window, post-S3): coal 2.5%,
+  iron 2.7%, gold 3.0%, lapis 0.0%, diamond 2.0% exposed-to-cave-air; floating
+  0 for all. The ≥3%-per-type playtest target is met by gold only — recorded
+  honestly for the owner accept/reject item (pre-redesign figures were higher:
+  coal 5.4% / iron 8.7% / gold 10.4% / lapis 3.7% / diamond 7.1% — deleting the
+  thin tunnel sheets removed much of the ore-adjacent air; worm corridors have
+  a lower surface-to-volume ratio). Lapis exposure is 0.0% (deep band, 957
+  cells, no cave adjacency in this window).
+  PERF RE-MEASUREMENT (§6.2, final constants, standalone): voxel worker
+  15.6 ms/chunk (budget 110; the ~40 ms trigger not reached). Mesher sustained
+  (`profile_worker_persistent_cache_vs_fresh`, generate+mesh per TECHNICAL.md):
+  12 runs total at S3/S4 — quiet runs 88.3-103.7 ms/chunk (median ~94,
+  historical range 101.2-104.1 per DECISIONS #18), load-spike outliers 113.2 /
+  115.2 / 158.8 under machine load averages 8-12 (BUG-016 discipline: re-run
+  before concluding; the outliers did not reproduce on quieter runs). Per §6.2
+  ("trigger = any measured run above 110 ms/chunk — a BUGS.md defect per M5,
+  never a footnote") the trigger fired: BUG-019 ledgered, and the pre-committed
+  ladder rung 1 (the S4a column-span scan, budget-neutral) executes as the next
+  slice per §9 ("when it triggers it runs before S5"). Rung 2 (density reduction)
+  is NOT needed and would trade §7.2 targets; rung 3 (owner-signed budget) is
+  forbidden without owner sign-off. Face-count seam unchanged by S4 (the
+  integration rules add no geometry).
+  OWNER PLAYTEST CRITERIA (itemized accept/reject, §8 S4): (1) dry caves below
+  sea level (beta-faithful, no aquifer) vs the flooded alternative — default
+  dry, the owner may pick flooded at playtest (§4.2 owner option); (2) ore
+  visible on cave walls while mining/descending — the measured exposure table
+  above is the owner-facing number (≥3% target met by gold only).
+  Automated gates green at this commit — pending owner verification.

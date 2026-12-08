@@ -1424,6 +1424,165 @@ mod tests {
         );
     }
 
+    /// Cave-system S4 (§4.2/§7.3): the dry-sub-sea rule — static water never
+    /// flows into caves (BUG-002/DECISIONS #3); fill_water fills only ABOVE each
+    /// column top. Full-window sweep on the owner window: every water cell sits
+    /// above its column's noise height and at/below SEA_LEVEL; every cave cell
+    /// (AIR at y <= height) at or below sea level therefore stays dry AIR —
+    /// sub-sea caves under dry land and submerged-column caves stay dry sealed
+    /// pockets (the beta-faithful default; the flooded alternative is an
+    /// itemized owner option, §8 S4).
+    #[test]
+    fn water_stays_above_column_tops_and_out_of_caves() {
+        let mut terrain = Terrain::with_seed(2644525440);
+        let mut water_cells = 0usize;
+        let mut subsea_cave_cells = 0usize;
+        for cx in 10..=12 {
+            for cz in 8..=10 {
+                terrain.chunk_voxels(cx, cz);
+                let voxels = terrain.get_voxels(cx, cz).unwrap();
+                for x in 0..CHUNK_SIZE {
+                    for z in 0..CHUNK_SIZE {
+                        let wx = cx * CHUNK_SIZE + x;
+                        let wz = cz * CHUNK_SIZE + z;
+                        let height = terrain
+                            .height_at(wx, wz)
+                            .clamp(voxels::WORLD_FLOOR, voxels::WORLD_CEIL - 1);
+                        for y in (voxels::WORLD_FLOOR + 1)..voxels::WORLD_CEIL {
+                            let found = voxels.get(x, y, z);
+                            if found == material::Material::Water as u8 {
+                                water_cells += 1;
+                                assert!(
+                                    y > height,
+                                    "water at ({wx}, {y}, {wz}) must sit above the column top ({height}) — water never enters caves"
+                                );
+                                assert!(
+                                    y <= SEA_LEVEL,
+                                    "water at ({wx}, {y}, {wz}) sits above sea level"
+                                );
+                            }
+                            if y <= SEA_LEVEL && y <= height && found == voxels::AIR {
+                                subsea_cave_cells += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(water_cells > 0, "owner window should contain ocean water");
+        assert!(
+            subsea_cave_cells > 0,
+            "owner window should contain sub-sea cave air (non-vacuous sweep)"
+        );
+        println!(
+            "water rule: {water_cells} water cells all above column tops and <= sea level; {subsea_cave_cells} sub-sea cave cells dry AIR"
+        );
+    }
+
+    /// Cave-system S4 (§4.1/§7.3): ore invariant — floating-in-air = 0. Every
+    /// ore cell in the window has >= 1 solid neighbor. Full-window sweep on the
+    /// owner window (one-chunk margin generated so edge cells have real voxel
+    /// neighbors).
+    #[test]
+    fn ore_never_floating() {
+        let mut terrain = Terrain::with_seed(2644525440);
+        for cx in 9..=13 {
+            for cz in 7..=11 {
+                terrain.chunk_voxels(cx, cz);
+            }
+        }
+        let ore_ids = [
+            material::Material::CoalOre as u8,
+            material::Material::IronOre as u8,
+            material::Material::GoldOre as u8,
+            material::Material::LapisOre as u8,
+            material::Material::DiamondOre as u8,
+        ];
+        let neighbors: [(i32, i32, i32); 6] = [
+            (1, 0, 0),
+            (-1, 0, 0),
+            (0, 1, 0),
+            (0, -1, 0),
+            (0, 0, 1),
+            (0, 0, -1),
+        ];
+        let mut ore_cells = 0usize;
+        let mut floating = 0usize;
+        for cx in 10..=12 {
+            for cz in 8..=10 {
+                let voxels = terrain.get_voxels(cx, cz).unwrap();
+                for x in 0..CHUNK_SIZE {
+                    for z in 0..CHUNK_SIZE {
+                        for y in (voxels::WORLD_FLOOR + 1)..voxels::WORLD_CEIL {
+                            if !ore_ids.contains(&voxels.get(x, y, z)) {
+                                continue;
+                            }
+                            ore_cells += 1;
+                            let wx = cx * CHUNK_SIZE + x;
+                            let wz = cz * CHUNK_SIZE + z;
+                            let mut solid_n = 0usize;
+                            for &(dx, dy, dz) in &neighbors {
+                                let (nx, ny, nz) = (wx + dx, y + dy, wz + dz);
+                                let (ncx, ncz) =
+                                    (nx.div_euclid(CHUNK_SIZE), nz.div_euclid(CHUNK_SIZE));
+                                let Some(nv) = terrain.get_voxels(ncx, ncz) else {
+                                    continue;
+                                };
+                                let (nlx, nlz) =
+                                    (nx.rem_euclid(CHUNK_SIZE), nz.rem_euclid(CHUNK_SIZE));
+                                if voxels::is_solid_id(nv.get(nlx, ny, nlz)) {
+                                    solid_n += 1;
+                                }
+                            }
+                            if solid_n == 0 {
+                                floating += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(ore_cells > 0, "owner window should contain ore");
+        assert_eq!(
+            floating, 0,
+            "{floating} ore cells float in air (invariant: 0)"
+        );
+        println!("ore invariant: {ore_cells} ore cells, floating-in-air 0 (owner window)");
+    }
+
+    /// Cave-system S4 (§7.3): bedrock intact — the voxels::WORLD_FLOOR layer is solid
+    /// bedrock in every column of every sampled window (full-domain sweep).
+    #[test]
+    fn bedrock_floor_is_intact_full_window() {
+        let windows: [(u32, i32, i32, i32, i32); 2] =
+            [(2644525440, 10, 8, 12, 10), (42, 0, 0, 2, 2)];
+        for &(seed, cx0, cz0, cx1, cz1) in &windows {
+            let mut terrain = Terrain::with_seed(seed);
+            let mut columns = 0usize;
+            for cx in cx0..=cx1 {
+                for cz in cz0..=cz1 {
+                    terrain.chunk_voxels(cx, cz);
+                    let voxels = terrain.get_voxels(cx, cz).unwrap();
+                    for x in 0..CHUNK_SIZE {
+                        for z in 0..CHUNK_SIZE {
+                            columns += 1;
+                            let found = voxels.get(x, voxels::WORLD_FLOOR, z);
+                            assert_eq!(
+                                found,
+                                material::Material::Bedrock as u8,
+                                "seed {seed}: bedrock missing at ({}, {}) — y={}",
+                                cx * CHUNK_SIZE + x,
+                                cz * CHUNK_SIZE + z,
+                                voxels::WORLD_FLOOR
+                            );
+                        }
+                    }
+                }
+            }
+            println!("seed {seed}: bedrock intact under {columns} columns");
+        }
+    }
+
     #[test]
     fn bedrock_floor_is_unbreakable() {
         let mut terrain = Terrain::with_seed(42);
