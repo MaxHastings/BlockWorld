@@ -27,33 +27,41 @@ Note: this roadmap intentionally supersedes the earlier "terrain look must stay
 identical" constraint. Phase 2a is the one step that must keep the current look
 byte-identical, as a refactor safety net.
 
-## Current state (audit, Dec 2026)
+## Current state (consolidated, Dec 2026)
 
-Have:
-- 64×64 chunks, Y range −128..176 (304 layers), per-chunk `ChunkVoxels` (u8 material IDs)
-- Column classifier (grass/dirt soil depth, rock+slope, snow bands, andesite patches)
-- 14 materials with top/side/bottom face mapping, alpha-tested cutout (leaves, plants)
-- Voxel mesher with cross-chunk culling, world-space UVs, per-chunk worker with
-  persistent Terrain cache (~69 ms/chunk steady state)
-- Breaking/placing (raycast 5.0), 7-slot hotbar, chunk+boundary-neighbor dirty marking
-- Fly/walk, gravity, voxel collision, day/night + shadows, viewpoints, seeds, profiling
+All phases 0–7 are complete, plus the consolidation pass
+(`docs/CONSOLIDATION_PLAN.md`). Where we are:
 
-Missing (the infrastructure gaps):
-- No block registry — materials are a fixed enum with hardcoded matches; adding
-  sand/ores/water/bedrock means touching mesher, materials, shaders, hotbar at once
-- No translucent pass (water), no ambient occlusion, no light engine (caves would be
-  pitch black), no audio, no particles, no held-block viewmodel
-- Generation is one solid-fill pass: no biome stage, no 3D carving, no fluid fill,
-  no ore placement; trees/plants are unbreakable heightmap overlays
-- Edits are RAM-only; no world persistence
-- Elevation range (−119..158) is not tuned around a sea level; naive flooding would
-  drown the world or drain it — base heights need retuning (Phase 3)
+- 64×64 chunks, Y −128..176, per-chunk `ChunkVoxels` (u8 material IDs);
+  generation is deterministic per seed and guarded by golden chunk hashes
+- Staged generation: column classifier → sea-level-aware surface rules
+  (sandy ocean floors, beach bands) → 3D-noise caves → depth-banded ores →
+  per-biome breakable trees (none below sea level or in beach bands) → water
+  fill; vegetation is voxel-gated (no plants over digs, placed blocks, or ocean)
+- Block registry with face classes (solid/liquid/cutout/plant), water
+  translucent pass, unbreakable bedrock floor, ores, sand/gravel
+- Light engine: mesh-time skylight + torch block light over the mesher's
+  five-chunk window; per-vertex light and ambient occlusion; break particles
+  carry the real light of the broken cell
+- Physics: voxel-body collision (caves and overhangs walkable), auto-step,
+  water exit onto beaches, swim invariants
+- Raycast face normals derived from the crossed axis; placement guards
+  (bedrock, self-entombment); targeted-block highlight wireframe
+- Persistence: versioned edit log (`world.bwv`) saved on quit, backup before
+  seed switches, material-id validation on load
+- 10-slot hotbar, held-block icon, day/night + shadows, viewpoints, seeds,
+  profiling; worker perf ~101–106 ms/chunk (budget in `docs/TECHNICAL.md`)
+
+Known limits (see `docs/DECISIONS.md` and `docs/ARCHITECTURE.md` invariants):
+static water cannot be removed (#16); light-window truncations for distant
+sources and diagonal corners (#18); torches are solid for physics/raycast;
+audio deferred (#4).
 
 Explicitly out of scope unless we revisit: mobs/combat, crafting + inventory UI,
 hunger, redstone, fluid *flow* simulation (static water bodies first), nether/end,
 multiplayer. Extending the hotbar beyond 7 slots is in scope.
 
-## Phase 0 — Reference spike (docs only, ~1 session)
+## Phase 0 — Reference spike (docs only, ~1 session) — complete
 
 Collect what is publicly documented about beta-era generation and fix our parameters:
 biome placement and list, sea level, cave style (large caverns vs. tunnels vs. both),
@@ -61,7 +69,7 @@ ore depth bands, tree/plant rules per biome, beach behavior, bedrock.
 Output: `docs/GEN_NOTES.md` with a concrete parameter table. No code.
 Exit: parameters agreed; open questions below answered.
 
-## Phase 1 — Block registry + water rendering (foundation)
+## Phase 1 — Block registry + water rendering (foundation) — complete
 
 The single biggest infrastructure item: everything after this adds *data*, not plumbing.
 
@@ -78,7 +86,7 @@ The single biggest infrastructure item: everything after this adds *data*, not p
 Exit: water can be placed and broken in-world and renders as a translucent surface;
 chunk build time unchanged; tests green; zero warnings.
 
-## Phase 2 — Staged generation pipeline + biomes
+## Phase 2 — Staged generation pipeline + biomes — complete
 
 Refactor the monolithic chunk fill into stages, then swap in biome rules.
 
@@ -93,9 +101,9 @@ Refactor the monolithic chunk fill into stages, then swap in biome rules.
 - Update the `material_map` example to render biome maps; keep determinism tests
   (same seed → identical voxels) and the worker cache/`edits_near` machinery.
 Exit: playtest — walk between distinct biomes; terrain still within perf budget
-(worker ≤ ~100 ms/chunk; watch the boundary hitch).
+(`docs/TECHNICAL.md` is the single source of budgets; watch the boundary hitch).
 
-## Phase 3 — Sea level: oceans, lakes, beaches, swimming
+## Phase 3 — Sea level: oceans, lakes, beaches, swimming — complete
 
 - Retune base heights so most land sits above sea level with ~20–30% ocean area
   (Phase 0 parameters); add a `SEA_LEVEL` constant.
@@ -106,7 +114,7 @@ Exit: playtest — walk between distinct biomes; terrain still within perf budge
 Exit: oceans/lakes/beaches exist and look right from the air and underwater;
 swimming is usable; no perf cliff.
 
-## Phase 4 — Caves + light engine
+## Phase 4 — Caves + light engine — complete
 
 Caves without light are unplayable, so they ship together.
 
@@ -120,20 +128,20 @@ Caves without light are unplayable, so they ship together.
 Exit: caves are explorable and dark without torches; no light seams at chunk
 borders; worker budget holds (cave carving + light are the cost drivers — measure).
 
-## Phase 5 — Ores and underground richness
+## Phase 5 — Ores and underground richness — complete
 
 - Depth-banded ore veins per Phase 0 notes (coal, iron, gold, lapis, diamond),
   gravel patches in caves; ores are registry entries from Phase 1 (data-only phase).
 - Exit: digging down is rewarding; vein density verified via a profile/test hook.
 
-## Phase 6 — World persistence
+## Phase 6 — World persistence — complete
 
 - Per-chunk edit log (and optionally voxel snapshots) saved to disk, versioned;
   loaded at startup and re-applied after regeneration. Viewpoint files stay
   separate (camera/seed/sun only).
 - Exit: build something, quit, relaunch — it's still there.
 
-## Phase 7 — Feel and polish
+## Phase 7 — Feel and polish — complete
 
 The "it finally feels like Minecraft" phase:
 - Block-break particles; held-block viewmodel (hand + block in corner)
@@ -148,9 +156,10 @@ Exit: a blindfold-then-eyes-open playtest: does it *feel* like classic MC?
 
 - Every phase: `cargo build --release` warning-free, tests green, one playtest
   before declaring done, committed on its own branch → PR.
-- Perf budget tracked each phase: worker chunk ≤ ~100 ms, main-thread hitch kept
-  under ~100 ms (the known boundary-crossing hitch is our first optimization
-  candidate if caves/water push it over).
+- Perf budgets are tracked in `docs/TECHNICAL.md` — the single source of truth
+  for the worker chunk-build and main-thread hitch targets. Every phase records
+  its measured numbers there; the known boundary-crossing hitch is the first
+  optimization candidate if later work pushes it over.
 - Generation stays deterministic per seed; all randomness from the seeded noise.
 
 ## Open questions (answer in Phase 0)
