@@ -7,7 +7,7 @@ use super::map::column_at;
 use super::material::{is_opaque_id, BlockClass, Material};
 use super::mesh::{plant_at, plant_quads, ChunkMesh, Vertex};
 use super::voxels::{AIR, ChunkVoxels, WORLD_FLOOR};
-use super::{Terrain, CHUNK_SIZE};
+use super::{Terrain, CHUNK_SIZE, SEA_LEVEL};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Face {
@@ -456,10 +456,16 @@ fn face_material(material: u8, face: Face) -> Material {
     }
 }
 
-/// Layer plants over the voxel terrain, using the same rules and geometry as
-/// the old heightmap mesher so the world keeps its meadows. Trees are now
-/// generated as voxels (see terrain/trees.rs).
+/// Layer plants over the voxel terrain. Placement is gated on the actual voxel
+/// state (consolidation finding N4): a plant is emitted only where the column's
+/// topmost solid is GrassTop, the cell above it is open air, and that surface is
+/// above sea level. This keeps plants off dug holes, placed blocks, tree trunks,
+/// ocean floors, and desert sand, while species still follows the moisture/
+/// meadow rules of `column_at`. Trees are generated as voxels (terrain/trees.rs).
 fn add_vegetation(terrain: &Terrain, chunk_x: i32, chunk_z: i32, mesh: &mut ChunkMesh) {
+    let Some(voxels) = terrain.get_voxels(chunk_x, chunk_z) else {
+        return;
+    };
     let origin_x = chunk_x * CHUNK_SIZE;
     let origin_z = chunk_z * CHUNK_SIZE;
 
@@ -467,6 +473,13 @@ fn add_vegetation(terrain: &Terrain, chunk_x: i32, chunk_z: i32, mesh: &mut Chun
         for z in 0..CHUNK_SIZE {
             let wx = origin_x + x;
             let wz = origin_z + z;
+            let top = voxels.top(x, z);
+            if top <= SEA_LEVEL
+                || voxels.get(x, top, z) != Material::GrassTop as u8
+                || voxels.get(x, top + 1, z) != AIR
+            {
+                continue;
+            }
             let column = column_at(terrain, wx, wz);
             if column.slope < 0.5 {
                 let hash = terrain.detail_hash(wx, wz);
@@ -474,7 +487,7 @@ fn add_vegetation(terrain: &Terrain, chunk_x: i32, chunk_z: i32, mesh: &mut Chun
                     plant_quads(
                         &mut mesh.plants,
                         wx as f32 + 0.5,
-                        column.height as f32 + 1.0,
+                        top as f32 + 1.0,
                         wz as f32 + 0.5,
                         hash,
                         plant,
@@ -488,6 +501,7 @@ fn add_vegetation(terrain: &Terrain, chunk_x: i32, chunk_z: i32, mesh: &mut Chun
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::terrain::map::Biome;
     use crate::terrain::voxels::WORLD_CEIL;
 
     /// A terrain whose chunk (0, 0) is generated then cleared to air, so tests
@@ -507,6 +521,120 @@ mod tests {
 
     fn set(terrain: &mut Terrain, x: i32, y: i32, z: i32, material: u8) {
         terrain.chunk_voxels(0, 0).set(x, y, z, material);
+    }
+
+    // --- Voxel-gated vegetation (consolidation Step 2.3 / finding N4) ---
+
+    /// Finds a grass column where the vegetation gate passes and `plant_at`
+    /// returns a plant — i.e. a column that currently carries a plant. Scans a
+    /// dry region; returns (chunk_x, chunk_z, world_x, world_z, surface_y).
+    fn find_planted_column(terrain: &mut Terrain) -> Option<(i32, i32, i32, i32, i32)> {
+        for cx in -1..=1 {
+            for cz in -1..=1 {
+                terrain.chunk_voxels(cx, cz);
+                let voxels = terrain.get_voxels(cx, cz).unwrap();
+                let origin_x = cx * CHUNK_SIZE;
+                let origin_z = cz * CHUNK_SIZE;
+                for x in 0..CHUNK_SIZE {
+                    for z in 0..CHUNK_SIZE {
+                        let wx = origin_x + x;
+                        let wz = origin_z + z;
+                        let top = voxels.top(x, z);
+                        if top <= SEA_LEVEL
+                            || voxels.get(x, top, z) != Material::GrassTop as u8
+                            || voxels.get(x, top + 1, z) != AIR
+                        {
+                            continue;
+                        }
+                        let column = column_at(terrain, wx, wz);
+                        if column.slope < 0.5
+                            && plant_at(column, terrain.detail_hash(wx, wz)).is_some()
+                        {
+                            return Some((cx, cz, wx, wz, top));
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn dry_meadow_chunks_still_have_plants() {
+        let mut terrain = Terrain::with_seed(42);
+        let mut total = 0;
+        for cx in -1..=1 {
+            for cz in -1..=1 {
+                total += build_chunk_mesh(&mut terrain, cx, cz).plants.len();
+            }
+        }
+        assert!(total > 0, "dry meadow chunks should still contain plants");
+    }
+
+    #[test]
+    fn digging_a_grass_column_removes_its_plant() {
+        let mut terrain = Terrain::with_seed(42);
+        let (cx, cz, wx, wz, top) =
+            find_planted_column(&mut terrain).expect("region should have a planted grass column");
+        let before = build_chunk_mesh(&mut terrain, cx, cz).plants.len();
+        assert!(before > 0, "the planted chunk should have plants");
+        terrain.set_voxel(wx, top, wz, AIR);
+        let after = build_chunk_mesh(&mut terrain, cx, cz).plants.len();
+        assert!(after < before, "digging the grass column should remove its plant");
+    }
+
+    #[test]
+    fn placing_a_block_on_grass_removes_its_plant() {
+        let mut terrain = Terrain::with_seed(42);
+        let (cx, cz, wx, wz, top) =
+            find_planted_column(&mut terrain).expect("region should have a planted grass column");
+        let before = build_chunk_mesh(&mut terrain, cx, cz).plants.len();
+        terrain.set_voxel(wx, top + 1, wz, Material::Stone as u8);
+        let after = build_chunk_mesh(&mut terrain, cx, cz).plants.len();
+        assert!(after < before, "placing a block on grass should remove its plant");
+    }
+
+    #[test]
+    fn sand_surface_carries_no_plants() {
+        let mut terrain = Terrain::with_seed(42);
+        let (cx, cz, wx, wz, top) =
+            find_planted_column(&mut terrain).expect("region should have a planted grass column");
+        let before = build_chunk_mesh(&mut terrain, cx, cz).plants.len();
+        // Convert the grass surface to sand — the desert / ocean-floor surface.
+        terrain.set_voxel(wx, top, wz, Material::Sand as u8);
+        let after = build_chunk_mesh(&mut terrain, cx, cz).plants.len();
+        assert!(after < before, "a sand surface should not carry plants");
+    }
+
+    #[test]
+    fn ocean_floor_chunk_has_no_plants() {
+        let mut terrain = Terrain::with_seed(42);
+        // Chunk (-3, 3) is fully submerged at seed 42 (every column below sea
+        // level), so the vegetation gate rejects all of them.
+        let mesh = build_chunk_mesh(&mut terrain, -3, 3);
+        assert_eq!(mesh.plants.len(), 0, "ocean-floor chunk should have no plants");
+    }
+
+    #[test]
+    fn desert_surface_is_sand_and_rejects_plants() {
+        let mut terrain = Terrain::with_seed(42);
+        let mut desert = None;
+        'scan: for x in -200..200 {
+            for z in -200..200 {
+                if column_at(&terrain, x, z).biome == Biome::Desert {
+                    desert = Some((x, z));
+                    break 'scan;
+                }
+            }
+        }
+        let (dx, dz) = desert.expect("seed 42 should have desert");
+        let (cx, cz) = (dx.div_euclid(CHUNK_SIZE), dz.div_euclid(CHUNK_SIZE));
+        terrain.chunk_voxels(cx, cz);
+        let voxels = terrain.get_voxels(cx, cz).unwrap();
+        let (lx, lz) = (dx.rem_euclid(CHUNK_SIZE), dz.rem_euclid(CHUNK_SIZE));
+        let top = voxels.top(lx, lz);
+        // Desert floors are sand, not grass, so the vegetation gate rejects them.
+        assert_eq!(voxels.get(lx, top, lz), Material::Sand as u8, "desert surface should be sand");
     }
 
     #[test]

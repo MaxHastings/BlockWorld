@@ -111,3 +111,11 @@ All slices are class S (coupled generation/physics/render) → serial, orchestra
   crossing chunk (0,0)→(1,0). New scan test confirms no Log/Leaves at or below
   sea level and none in submerged/beach columns. Worker perf 106.8 ms/chunk.
   DECISIONS #13.
+- Dec 2026 (consolidation Step 2.3): vegetation gated on voxel state. Plant
+  overlays are emitted only where the topmost solid is GrassTop with open air
+  above and the surface is above sea level, so plants no longer float over dug
+  holes, render inside placed blocks or tree trunks, or appear on ocean floors /
+  desert sand (finding N4). Plant base uses the real surface y. Scenario tests:
+  dig/place/sand-surface remove the plant, a fully-submerged chunk has zero
+  plants, desert surfaces are sand, and dry meadows still carry plants. Worker
+  perf 107.8 ms/chunk. DECISIONS #14.

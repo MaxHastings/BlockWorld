@@ -64,3 +64,11 @@ below is recorded here and can be vetoed at any time.
     band (GEN_NOTES §2 beach row: "none"). Stamping order is unchanged (before
     water fill), so it is now harmless. This removes drowned trunks/canopies and
     beach-band trees.
+
+14. **Voxel-gated vegetation.** Plant overlays are placed only where the actual
+    voxel state allows: the column's topmost solid is GrassTop, the cell above is
+    open air, and that surface is above sea level. This keeps plants off dug
+    holes, placed blocks, tree trunks, ocean floors, and desert sand (consolidation
+    finding N4), while species selection still follows the moisture/meadow rules
+    of `column_at`. The plant base uses the real surface y, not the noise column
+    height.
