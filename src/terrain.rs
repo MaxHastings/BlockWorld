@@ -476,17 +476,19 @@ mod tests {
     #[test]
     fn border_trees_appear_in_both_chunks() {
         let mut terrain = Terrain::with_seed(42);
-        // Spruce trunk at (-73, -66): local z 62 in chunk (-2, -2); the canopy
-        // reaches two blocks past the border into chunk (-2, -1).
-        terrain.chunk_voxels(-2, -2);
-        terrain.chunk_voxels(-2, -1);
-        let south = terrain.get_voxels(-2, -2).unwrap();
-        let north = terrain.get_voxels(-2, -1).unwrap();
-        assert_eq!(south.get(55, -44, 62), material::Material::SpruceLog as u8);
-        let crossing = (53..=57)
-            .flat_map(|x| (0..=1).map(move |z| (x, z)))
-            .flat_map(|(x, z)| (-48..=-36).map(move |y| (x, y, z)))
-            .any(|(x, y, z)| north.get(x, y, z) == material::Material::SpruceLeaves as u8);
+        // Oak trunk at world (62, 31): local x 62 in chunk (0, 0), one block
+        // from the x border; the canopy reaches two blocks past it into chunk
+        // (1, 0). Dry and above the beach band. (The previous trunk at
+        // (-73, -66) was submerged at height -45 and is now excluded by the
+        // sea-level tree rule — consolidation Step 2.2.)
+        terrain.chunk_voxels(0, 0);
+        terrain.chunk_voxels(1, 0);
+        let west = terrain.get_voxels(0, 0).unwrap();
+        let east = terrain.get_voxels(1, 0).unwrap();
+        assert_eq!(west.get(62, 66, 31), material::Material::OakLog as u8);
+        let crossing = (66..=72)
+            .flat_map(|y| (28..=35).map(move |z| (y, z)))
+            .any(|(y, z)| east.get(0, y, z) == material::Material::OakLeaves as u8);
         assert!(crossing, "canopy should cross the chunk border");
     }
 
@@ -566,6 +568,60 @@ mod tests {
         println!(
             "ocean-floor check: {submerged_checked} submerged columns sandy; no GrassTop/Snow <= sea level"
         );
+    }
+
+    /// No trees below sea level or in beach bands (consolidation Step 2.2 /
+    /// finding a expansion 2). Scans the ocean area around a fully submerged
+    /// chunk: no Log/Leaves voxels at or below sea level anywhere, and no tree
+    /// voxels at all in submerged or beach-band columns (height < SEA_LEVEL + 3).
+    #[test]
+    fn no_trees_below_sea_level_or_in_beach_bands() {
+        let mut terrain = Terrain::with_seed(42);
+        let center_x = -3;
+        let center_z = 3;
+        let tree_ids = [
+            material::Material::SpruceLog as u8,
+            material::Material::OakLog as u8,
+            material::Material::BirchLog as u8,
+            material::Material::SpruceLeaves as u8,
+            material::Material::OakLeaves as u8,
+            material::Material::BirchLeaves as u8,
+        ];
+        let mut excluded_columns = 0;
+        for cx in (center_x - 1)..=(center_x + 1) {
+            for cz in (center_z - 1)..=(center_z + 1) {
+                terrain.chunk_voxels(cx, cz);
+                let voxels = terrain.get_voxels(cx, cz).unwrap();
+                let origin_x = cx * CHUNK_SIZE;
+                let origin_z = cz * CHUNK_SIZE;
+                for x in 0..CHUNK_SIZE {
+                    for z in 0..CHUNK_SIZE {
+                        let wx = origin_x + x;
+                        let wz = origin_z + z;
+                        let height =
+                            terrain.height_at(wx, wz).clamp(voxels::WORLD_FLOOR, voxels::WORLD_CEIL - 1);
+                        let below = SEA_LEVEL.min(height);
+                        for y in voxels::WORLD_FLOOR..=below {
+                            assert!(
+                                !tree_ids.contains(&voxels.get(x, y, z)),
+                                "tree voxel at y={y} <= sea level in ({wx}, {wz})"
+                            );
+                        }
+                        if height < SEA_LEVEL + 3 {
+                            excluded_columns += 1;
+                            for y in (below + 1)..voxels::WORLD_CEIL {
+                                assert!(
+                                    !tree_ids.contains(&voxels.get(x, y, z)),
+                                    "tree voxel in submerged/beach column ({wx}, {wz}) height {height}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(excluded_columns > 0, "test region should contain submerged/beach columns");
+        println!("no-tree check: {excluded_columns} submerged/beach columns tree-free");
     }
 
     #[test]

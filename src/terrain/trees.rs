@@ -5,7 +5,7 @@
 use super::map::{column_at, Biome};
 use super::material::Material;
 use super::voxels::{ChunkVoxels, AIR};
-use super::{Terrain, CHUNK_SIZE};
+use super::{Terrain, CHUNK_SIZE, SEA_LEVEL};
 
 const SPACING: i32 = 8;
 const MAX_ROLL: u32 = 40;
@@ -31,6 +31,12 @@ pub fn stamp_trees(terrain: &Terrain, voxels: &mut ChunkVoxels, chunk_x: i32, ch
             let tz = cell_z * SPACING + ((hash >> 12) % SPACING as u32) as i32;
             let column = column_at(terrain, tx, tz);
             if column.slope > 0.5 {
+                continue;
+            }
+            // No trees below sea level (submerged columns) and none in the beach
+            // band (GEN_NOTES §2 beach row: "none"). The band tops out at
+            // SEA_LEVEL + 2, so anything below SEA_LEVEL + 3 is excluded.
+            if column.height < SEA_LEVEL + 3 {
                 continue;
             }
             let (log, leaves, trunk_height, coniferous) = match column.biome {

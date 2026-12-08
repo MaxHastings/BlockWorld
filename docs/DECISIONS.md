@@ -58,3 +58,9 @@ below is recorded here and can be vetoed at any time.
     The beach band `[-3, +2]` and deserts stay sand; rock, snow, and
     above-sea-level grass are unchanged. Submerged rock columns keep their rock
     surface (outcrops stay rock). Gravel ocean-floor patches are deferred.
+
+13. **Tree/beach exclusion.** Trees are never stamped on columns below
+    `SEA_LEVEL + 3` — i.e. no trees on submerged columns and none in the beach
+    band (GEN_NOTES §2 beach row: "none"). Stamping order is unchanged (before
+    water fill), so it is now harmless. This removes drowned trunks/canopies and
+    beach-band trees.

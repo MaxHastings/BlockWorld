@@ -102,3 +102,12 @@ All slices are class S (coupled generation/physics/render) → serial, orchestra
   New test: no GrassTop/Snow at y ≤ sea level and every submerged non-rock column
   sandy across a 3×3 ocean region (22106 columns). Worker perf 106.4 ms/chunk
   (budget 110). DECISIONS #12.
+- Dec 2026 (consolidation Step 2.2): trees excluded below sea level and from
+  beach bands. `stamp_trees` skips columns with `height < SEA_LEVEL + 3`, so no
+  drowned trunks/canopies (finding a expansion 2) and no beach-band trees
+  (GEN_NOTES beach row "none"). Stamping order unchanged (before water fill).
+  The old border-tree test's trunk (-73, -66, height -45) was submerged and is
+  now excluded, so it was moved to a dry above-band Oak border tree at (62, 31)
+  crossing chunk (0,0)→(1,0). New scan test confirms no Log/Leaves at or below
+  sea level and none in submerged/beach columns. Worker perf 106.8 ms/chunk.
+  DECISIONS #13.
