@@ -21,16 +21,34 @@ Seeded — confirm, cut, or reword:
 3. **Readability:** surfaces, caves, and water are visually obvious at a glance.
 4. **Simplicity:** few controls, no HUD clutter, instant feedback.
 
-## What the game is today (Dec 2026)
+## What the game is today (Dec 2026, consolidated)
 
-- Seeded infinite voxel world, fly/walk with gravity and collision
-- Break/place blocks (raycast 5.0), 7-material hotbar, block highlight
-- Terrain: heightmap-driven columns with grass/dirt/stone/andesite/snow bands,
-  spruce trees, flowers/grass overlays (unbreakable scenery)
-- Day/night cycle with sun shadows, sky, stars, moonlight
+- Seeded infinite voxel world; fly/walk with gravity, voxel-body collision
+  (caves and overhangs walkable), auto-step, and swimming with water exit onto
+  beaches
+- Break/place blocks (raycast 5.0, face normals from the crossed axis), 10-slot
+  hotbar, targeted-block highlight (now a real wireframe), placement guards
+  (bedrock, self-entombment)
+- Terrain: staged generation — biome-classified columns, sea-level oceans/lakes
+  with sandy beaches, 3D-noise caves, depth-banded ores, per-biome breakable
+  trees (oak/birch/spruce), voxel-gated ground plants
+- Light engine: mesh-time skylight + torch block light; dark caves, lit surfaces,
+  break particles carrying the light of the broken cell
+- Persistence: edit log saved on quit, backup on seed switch, strict load
+  validation
+- Day/night cycle with sun shadows, sky, stars, moonlight; held-block icon;
+  per-vertex ambient occlusion
 - Viewpoint save/load, seeds, `--profile` instrumentation
-- Known gaps: no water, no caves, no ores, no biomes, edits RAM-only, no audio/
-  particles/held block
+- Known limits: static water cannot be removed (DECISIONS #16), light-window
+  truncations at distant sources and diagonal corners, torches solid for
+  physics/raycast, no audio yet
+
+## Change log
+
+- Dec 2026 (consolidation Step 9): "What the game is today" refreshed from the
+  pre-rebuild state to the consolidated build — biomes, oceans/beaches, caves,
+  ores, water, the light engine, persistence, and the real highlight wireframe
+  replace the old gaps list; known limits cross-reference DECISIONS.md.
 
 ## Planned feature areas
 
