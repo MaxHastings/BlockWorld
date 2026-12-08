@@ -346,4 +346,40 @@ mod tests {
         assert_eq!(light.light_at(8, -5, 5) & 0xF, 11);
         assert_eq!(light.light_at(20, -5, 5) & 0xF, 0);
     }
+
+    #[test]
+    fn torch_light_crosses_chunk_border() {
+        // A torch at the target chunk's east edge must light cells in the east
+        // neighbour chunk through the mesher's plus-shaped window (consolidation
+        // Step 5.2 / finding c): torch range 14 < chunk width 64, and the
+        // orthogonal neighbour is always in the window.
+        let mut target = ChunkVoxels::new();
+        let mut east = ChunkVoxels::new();
+        let north = ChunkVoxels::new();
+        let south = ChunkVoxels::new();
+        let west = ChunkVoxels::new();
+        buried_stone_with_tunnel(&mut target);
+        buried_stone_with_tunnel(&mut east);
+        target.set(CHUNK_SIZE - 1, 10, 10, Material::Torch as u8);
+        let light = compute(&target, &north, &south, &west, &east, 0, 0);
+        assert!(
+            light.light_at(CHUNK_SIZE + 1, 10, 10) & 0xF > 0,
+            "torch light should cross the chunk border into the east chunk"
+        );
+    }
+
+    /// Solid stone from the world floor to y=20 with a one-block tunnel carved
+    /// at y=10, z=10 across the whole chunk, so block light can travel through.
+    fn buried_stone_with_tunnel(chunk: &mut ChunkVoxels) {
+        for x in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                for y in WORLD_FLOOR..=20 {
+                    chunk.set(x, y, z, Material::Stone as u8);
+                }
+            }
+        }
+        for x in 0..CHUNK_SIZE {
+            chunk.set(x, 10, 10, AIR);
+        }
+    }
 }
