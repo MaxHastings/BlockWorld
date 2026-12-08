@@ -95,6 +95,21 @@ tasks.
   everything; the product owner playtests everything.
 - Sub-agents cannot playtest or approve — those are H tasks.
 
+### Critic before declaration (M6, post-mortem Dec 2026)
+
+- Before an executor runs a plan, a critic agent re-runs every measurement in
+  the plan's diagnosis section and attacks every "sound/verified" claim. The
+  plan's change log records critic rounds with named corrections (the master
+  plan's change log is the template). No executor begins without a recorded
+  critic round.
+- No cycle may be handed over without an independent critic pass over its own
+  claims. Cycle 3 proved critics catch real errors (stuck-set correction
+  {3,4,63,64}→{3,63}, masked embedding confirmed, blanket-epsilon cliff break,
+  "outruns generation" conflation — MASTER_PLAN.md:812–852); the capability was
+  applied only under crisis, and is now mandatory.
+- Compliance (mechanical): the plan change log must contain a critic-round
+  entry citing specific corrections; absence is a visible violation in git.
+
 ## Definition of done (per slice, and per phase)
 
 - `cargo build --release` with zero warnings from our crates
@@ -153,3 +168,7 @@ tasks.
 - Dec 2026 (post-mortem M4): the DoD gains the verification floor —
   feature→test mapping with countable draw seams before a cycle starts,
   full-domain invariant sweeps, ≥1 real-owner-world scenario per pillar (QA.md).
+- Dec 2026 (post-mortem M6): Orchestration gains the critic-before-declaration
+  rule — a critic pass is required before an executor begins a plan and before
+  any cycle is handed over; critic rounds are recorded in the plan change log
+  with named corrections.
