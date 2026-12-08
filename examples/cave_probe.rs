@@ -17,6 +17,14 @@
 //!                     (Swiss-cheese surface).
 //!   --gate-reachability  surface-definition cave cells reachable from open
 //!                     sky >= 15% (S3 gate, §7.2/§8).
+//!   --ravines N         S5 ravine sampling: sample N 8x8-chunk regions
+//!                     (deterministic offsets from the world origin), detect
+//!                     ravine cuts (wide contiguous surface breaches), and
+//!                     gate (a) >= 1 region contains a ravine and (b) the
+//!                     fraction of regions with a ravine <= 50% (overshoot
+//!                     guard). At the 25% default chance the (a) miss
+//!                     probability is ~0.75^N (~1e-4 at N=32) and the (b)
+//!                     overshoot probability is < 0.5% — de-flaked per §8 S5.
 //!   --gate-seamless   cave-level (below-crust) air pairs across every
 //!                     internal chunk border are contiguous — the S2
 //!                     seamlessness acceptance side (order-independence is
@@ -321,7 +329,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 6 {
         eprintln!(
-            "usage: cave_probe SEED CX0 CZ0 CX1 CZ1 [--shaft X0 X1 Z0 Z1 Y0 Y1] [--slice-z Z] [--slice-y Y] [--mesh-stats] [--gate-entrances] [--gate-seamless] [--gate-reachability]"
+            "usage: cave_probe SEED CX0 CZ0 CX1 CZ1 [--shaft X0 X1 Z0 Z1 Y0 Y1] [--slice-z Z] [--slice-y Y] [--mesh-stats] [--gate-entrances] [--gate-seamless] [--gate-reachability] [--ravines N]"
         );
         std::process::exit(2);
     }
@@ -338,6 +346,7 @@ fn main() {
     let mut gate_entrances = false;
     let mut gate_seamless = false;
     let mut gate_reachability = false;
+    let mut ravines_n: usize = 0;
     let mut i = 6;
     while i < args.len() {
         match args[i].as_str() {
@@ -375,6 +384,10 @@ fn main() {
             "--gate-reachability" => {
                 gate_reachability = true;
                 i += 1;
+            }
+            "--ravines" => {
+                ravines_n = args[i + 1].parse().unwrap();
+                i += 2;
             }
             other => {
                 eprintln!("unknown arg {other}");
@@ -1350,6 +1363,133 @@ fn main() {
                 }
             }
             println!("{line}");
+        }
+    }
+
+    // ---- S5 ravine sampling (--ravines N, §8 S5 acceptance (a)/(b)) ----
+    // Deterministic region offsets from the world origin: region i ->
+    // (rx, rz) = (i % side, i / side), side = ceil(sqrt(N)). A ravine column
+    // is a breached column (AIR at its noise height) with >= 2 orthogonal
+    // breached neighbours AND a contiguous air run >= 30 cells down from the
+    // surface. The neighbour criterion alone is NOT sufficient: entrance
+    // openings cluster across chunk borders (cross-border pairs are
+    // unconstrained by the per-chunk thinning pass) and can present 2+
+    // orthogonal breach neighbours. The run criterion separates them cleanly:
+    // entrance shafts are <= 13 deep (breach depth 12 + surface) while ravine
+    // cuts run 40-80 (RAVINE_DEPTH_LO..=HI), and every ravine column (width
+    // >= 5, tips included) has >= 2 orthogonal ravine neighbours.
+    if ravines_n > 0 {
+        const RAVINE_REGION_CHUNKS: i32 = 8;
+        let region_w = RAVINE_REGION_CHUNKS * CHUNK_SIZE;
+        let side = ((ravines_n as f64).sqrt().ceil()) as usize;
+        let mut regions_with_ravine = 0usize;
+        let mut total_ravine_columns = 0usize;
+        println!(
+            "RAVINES (--ravines {ravines_n}, 8x8-chunk regions, deterministic offsets from the origin):"
+        );
+        for region_index in 0..ravines_n {
+            let rx = (region_index % side) as i32;
+            let rz = (region_index / side) as i32;
+            let mut region_terrain = Terrain::with_seed(seed);
+            let x0 = rx * region_w;
+            let z0 = rz * region_w;
+            for cx in (x0 / CHUNK_SIZE)..((x0 + region_w) / CHUNK_SIZE) {
+                for cz in (z0 / CHUNK_SIZE)..((z0 + region_w) / CHUNK_SIZE) {
+                    region_terrain.chunk_voxels(cx, cz);
+                }
+            }
+            // Column breaches: AIR at the column's noise height.
+            let mut breach = vec![false; (region_w * region_w) as usize];
+            for lx in 0..region_w {
+                for lz in 0..region_w {
+                    let wx = x0 + lx;
+                    let wz = z0 + lz;
+                    let height = region_terrain.height_at(wx, wz);
+                    let (cx, cz) = (wx.div_euclid(CHUNK_SIZE), wz.div_euclid(CHUNK_SIZE));
+                    let v = region_terrain.get_voxels(cx, cz).unwrap();
+                    breach[(lx * region_w + lz) as usize] =
+                        v.get(wx.rem_euclid(CHUNK_SIZE), height, wz.rem_euclid(CHUNK_SIZE))
+                            == u8::MAX;
+                }
+            }
+            let mut ravine_columns = 0usize;
+            for lx in 0..region_w {
+                for lz in 0..region_w {
+                    let idx = (lx * region_w + lz) as usize;
+                    if !breach[idx] {
+                        continue;
+                    }
+                    let mut orthogonal = 0usize;
+                    for &(dx, dz) in &[(1i32, 0), (-1, 0), (0, 1), (0, -1)] {
+                        let nlx = lx + dx;
+                        let nlz = lz + dz;
+                        if nlx < 0 || nlz < 0 || nlx >= region_w || nlz >= region_w {
+                            continue;
+                        }
+                        if breach[(nlx * region_w + nlz) as usize] {
+                            orthogonal += 1;
+                        }
+                    }
+                    if orthogonal < 2 {
+                        continue;
+                    }
+                    // Run criterion: a contiguous air run >= 40 cells down from
+                    // the surface. Entrance shafts are <= 13 deep (breach depth
+                    // 12 + surface); ravines cut 40-80 (RAVINE_DEPTH_LO..=HI).
+                    // Combined with the neighbour criterion this excludes
+                    // cross-border entrance clusters and openings over deep
+                    // caves (a false positive would need a >= 40-cell contiguous
+                    // cave run beneath an opening with 2+ breach neighbours).
+                    let (cx, cz) = (
+                        (x0 + lx).div_euclid(CHUNK_SIZE),
+                        (z0 + lz).div_euclid(CHUNK_SIZE),
+                    );
+                    let v = region_terrain.get_voxels(cx, cz).unwrap();
+                    let (lx_local, lz_local) = (
+                        (x0 + lx).rem_euclid(CHUNK_SIZE),
+                        (z0 + lz).rem_euclid(CHUNK_SIZE),
+                    );
+                    let height = region_terrain.height_at(x0 + lx, z0 + lz);
+                    let mut run = 0usize;
+                    let mut y = height;
+                    while y > WORLD_FLOOR && v.get(lx_local, y, lz_local) == u8::MAX {
+                        run += 1;
+                        y -= 1;
+                    }
+                    if run >= 40 {
+                        ravine_columns += 1;
+                    }
+                }
+            }
+            if ravine_columns > 0 {
+                regions_with_ravine += 1;
+            }
+            total_ravine_columns += ravine_columns;
+            println!("  region ({rx},{rz}) at world ({x0},{z0}): {ravine_columns} ravine columns");
+        }
+        let fraction = regions_with_ravine as f64 / ravines_n as f64;
+        println!(
+            "  regions with a ravine: {regions_with_ravine}/{ravines_n} ({:.1}%) | total ravine columns {total_ravine_columns}",
+            fraction * 100.0
+        );
+        println!(
+            "  gate (a): >= 1 region contains a ravine [{}] — miss probability at the 25% default ~0.75^{ravines_n} (~1e-4 at N=32)",
+            if regions_with_ravine >= 1 { "PASS" } else { "FAIL" }
+        );
+        println!(
+            "  gate (b): fraction <= 50% (overshoot guard) [{}] — overshoot probability at the 25% default < 0.5%",
+            if fraction <= 0.50 { "PASS" } else { "FAIL" }
+        );
+        if regions_with_ravine < 1 {
+            gate_failures.push(format!(
+                "ravine gate (a): 0 of {ravines_n} sampled 8x8 regions contain a ravine — the S5 ravine pass is not firing (default chance 25%)"
+            ));
+        }
+        if fraction > 0.50 {
+            gate_failures.push(format!(
+                "ravine gate (b): {regions_with_ravine}/{ravines_n} regions contain a ravine ({:.1}%) — overshoot guard (<= 50%) breached",
+                fraction * 100.0
+            ));
         }
     }
 

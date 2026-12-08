@@ -1463,3 +1463,80 @@ measured 0) — corrected (§1.2).
   outliers are environmental machine contention (load averages 8-12), not a
   generation/mesher regression (quiet runs 91.2-97.7 ≤ 110).
   Automated gates green at this commit — pending owner verification.
+- 2026-12-08 (executor, S5): rare ravines (post-1.8 feature), owner-gated at
+  playtest. Mechanism (deterministic, pure): each chunk enumerates its OWN
+  8×8-chunk-region (512×512 blocks, independent of CAVE_REGION_CHUNKS) ravine
+  roll — region-seeded hash, default chance 25% (`RAVINE_CHANCE_PER_8x8_REGION`
+  = 0.25, owner-tunable; 0 turns ravines off, code stays gated). A fired roll
+  picks a seeded LAND start (bounded 64 tries; ocean start → no ravine), walks
+  a curved path (≤ 1 block per step per coordinate — the carver envelope
+  invariant), carving a width×width vertical cut from each column's surface
+  down to depth. Constants: `RAVINE_WIDTH` 5..=15, `RAVINE_DEPTH` 40..=80 (§3.2
+  defaults stand). Path length is FREE (§3.2 pins width/depth/chance, not
+  length) — chosen `RAVINE_PATH_STEPS` 60..=140, recorded here. The path is
+  clipped to the region boundary and stops at ocean columns: no ravine in ocean
+  columns. Generation order (§3.4 extended — the spec's order predates S5,
+  recorded): fill_column → carve_caves → **ravine_pass** → entrance_pass →
+  place_ores → stamp_trees → fill_water. All chunks of a region compute the
+  identical path from the region seed → seamless within the region; a ravine
+  never crosses a region border, so per-chunk evaluation stays pure and
+  order-independent (`generation_order_does_not_change_voxels` green, all three
+  windows). The cut intersects cave air along its length → the ravine bottom
+  connects to (or seeds) the cave network.
+  AUTOMATED ACCEPTANCE (§8 S5, de-flaked per critic round 2):
+  (a) probe `--ravines 32` on the owner seed: 5/32 regions contain a ravine —
+  gate PASS; miss probability at the 25% default ~0.75^32 ≈ 1e-4 (not flaky).
+  (b) fraction 15.6% ≤ 50% overshoot guard — gate PASS; overshoot probability
+  at the default < 0.5%. The 5/32 sample sits below the 25% expectation within
+  binomial noise (P(X≤5 | 32, 0.25) ≈ 16%) — the gates are rate bands, not
+  point estimates. (c) `ravine_bottoms_connect_to_cave_air` green: the ravine
+  bottom at (2755, -6, 252) connects to pre-existing cave air (flood 661
+  cells). Interpretation recorded: "connects to" is checked STRICTLY — the
+  flood from the mid-path bottom cell must touch a pre-existing cave cell (AIR
+  in the pre-ravine carve snapshot); a ravine that never intersects cave air
+  would fail loudly (a real finding, not a silent pass). (d) no perf regression:
+  voxel worker 17.0 ms/chunk, mesher sustained 94.9 ms/chunk (both ≤ 110); a
+  ravine-bearing region measures 21.2 ms/chunk generation (the cut costs ~4-5
+  ms/chunk where it crosses — well within budget; the ~40 ms worker trigger was
+  not reached). Suite 148 → 149 passed, 2 ignored.
+  PROBE DETECTION (recorded design choice — the probe measures the WORLD, not
+  the generator's plan): a ravine column is a breached column (AIR at its noise
+  height) with ≥ 2 orthogonal breached neighbours AND a contiguous air run
+  ≥ 40 cells down from the surface. The neighbour criterion alone is NOT
+  sufficient — entrance openings cluster across chunk borders (cross-border
+  pairs are unconstrained by the per-chunk thinning pass) and presented 2+
+  neighbours in 10 non-ravine regions (measured: detection found 15 "ravine"
+  regions vs 5 actual rolls). The run criterion separates them cleanly: entrance
+  shafts are ≤ 13 deep (breach depth 12 + surface) while ravine cuts run 40-80;
+  a false positive would need a ≥ 40-cell contiguous cave run beneath an
+  opening with 2+ breach neighbours (measured: one such case at run ≥ 30; the
+  ≥ 40 threshold excludes it — detection then matches the rolls exactly, 5/32).
+  TEST SEAMS (§8 S5 (c) support, recorded): `voxels::ravine_test_seams`
+  (`#[cfg(test)]` only — not in release builds or the probe example):
+  `carve_snapshot` (post-carve state before the ravine/entrance passes) and
+  `region_ravine_plan` (recompute a region's ravine plan) — used by the
+  connectivity test to distinguish ravine-carved cells from pre-existing cave
+  air and to find ravine regions without generating whole windows.
+  THINNING-SWEEP SCOPE (S5 adjustment, recorded): the per-chunk thinning sweep
+  now scopes to entrance-pass openings with NO orthogonal opening neighbour —
+  ravine cuts are contiguous (every ravine column has an orthogonal breach
+  neighbour, width ≥ 5) while entrance-pass openings are never adjacent
+  (spacing ≥ 7). An entrance opening adjacent to a ravine edge is the one
+  documented exception (cross-border clusters can present a neighbour).
+  OWNER PLAYTEST CRITERIA (itemized — F11, NO silent default):
+  - RARITY MATH (new, critic round 1): at 25% per 512×512 blocks, the owner's
+    192×192 window contains a ravine with only ~3.5% probability — the owner
+    would almost never see one near the shaft. Confirmed in execution: the
+    owner window sits entirely in region (1,1), whose roll did NOT fire on the
+    owner seed (0 ravine columns — the owner sees no ravine at the dig site).
+    The playtest must define the viewing window (fly to a probe-reported
+    ravine region — e.g. region (5,0) at world (2560,0), region (1,3) at world
+    (512,1536), region (0,4) at world (0,2048)) OR raise `RAVINE_CHANCE`.
+    Itemize whichever the owner picks.
+  - Ravines present at the measured frequency (5/32 sampled regions, 15.6%;
+    default chance 25%) — explicit accept/reject. Gate mechanism pinned: if
+    rejected, `RAVINE_CHANCE_PER_8x8_REGION` → 0 (code stays, gated) AND a
+    DECISIONS.md entry records the rejection either way (accepted or rejected —
+    no silent zeroing).
+  - Ravine look/rarity — accept/reject.
+  Automated gates green at this commit — pending owner verification.

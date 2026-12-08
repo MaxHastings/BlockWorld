@@ -1152,18 +1152,25 @@ mod tests {
         );
     }
 
-    /// Cave-system S3 sweep (§7.3): a column is an entrance-pass column iff
+    /// Cave-system S3 sweep (§7.3), S5-adjusted: a column is breached when
     /// its surface cell (y == the noise height) is AIR — fill_column makes it
-    /// solid and the entrance pass is the only writer that clears it, so no
-    /// opening ever sits above the surface block. (The marker is NOT
+    /// solid and the ravine/entrance passes are the only writers that clear it,
+    /// so no opening ever sits above the surface block. (The marker is NOT
     /// "top < height": fill_water stacks water above submerged columns, so a
     /// breached ocean-floor opening — §4.2's dry-air-under-water case — has
-    /// top = SEA_LEVEL > height.) Kept openings within one chunk are pairwise
-    /// Chebyshev more than ENTRANCE_MIN_SPACING apart (the per-chunk thinning
-    /// guarantee — cross-border opening pairs are unconstrained by the
-    /// per-chunk pass; the global guard is the probe's density cap, §7.2).
-    /// Checked on the owner window and the seed-42 window; fails loudly if
-    /// either window has no entrances.
+    /// top = SEA_LEVEL > height.) The per-chunk thinning guarantee applies to
+    /// ENTRANCE-PASS openings: kept openings within one chunk are pairwise
+    /// Chebyshev more than ENTRANCE_MIN_SPACING apart. Ravine cuts are
+    /// contiguous wide breaches (every ravine column has an orthogonal breach
+    /// neighbor — width >= RAVINE_WIDTH_LO = 5), while entrance-pass openings
+    /// are never adjacent to another opening (spacing >= 7) — so the thinning
+    /// check scopes to openings with NO orthogonal opening neighbor, which is
+    /// exactly the entrance-pass set under the pinned constants (an entrance
+    /// opening adjacent to a ravine edge is the one documented exception).
+    /// Cross-border opening pairs are unconstrained by the per-chunk pass;
+    /// the global guard is the probe's density cap, §7.2. Checked on the owner
+    /// window and the seed-42 window; fails loudly if either window has no
+    /// entrances.
     #[test]
     fn entrance_openings_are_thinned_and_breach_the_surface() {
         let windows: [(u32, i32, i32, i32, i32); 2] =
@@ -1189,18 +1196,33 @@ mod tests {
                             }
                         }
                     }
-                    for i in 0..openings.len() {
-                        for j in (i + 1)..openings.len() {
-                            let distance = (openings[i].0 - openings[j].0)
+                    // Thinning check scoped to entrance-pass openings: those
+                    // with no orthogonal opening neighbor (ravine cuts are
+                    // contiguous, so every ravine column has one — see doc).
+                    let opening_set: std::collections::HashSet<(i32, i32)> =
+                        openings.iter().copied().collect();
+                    let isolated: Vec<(i32, i32)> = openings
+                        .iter()
+                        .copied()
+                        .filter(|&(ox, oz)| {
+                            !opening_set.contains(&(ox + 1, oz))
+                                && !opening_set.contains(&(ox - 1, oz))
+                                && !opening_set.contains(&(ox, oz + 1))
+                                && !opening_set.contains(&(ox, oz - 1))
+                        })
+                        .collect();
+                    for i in 0..isolated.len() {
+                        for j in (i + 1)..isolated.len() {
+                            let distance = (isolated[i].0 - isolated[j].0)
                                 .abs()
-                                .max((openings[i].1 - openings[j].1).abs());
+                                .max((isolated[i].1 - isolated[j].1).abs());
                             assert!(
                                 distance > voxels::ENTRANCE_MIN_SPACING,
-                                "seed {seed}: openings ({}, {}) and ({}, {}) in one chunk are only {distance} apart (ENTRANCE_MIN_SPACING = {})",
-                                openings[i].0,
-                                openings[i].1,
-                                openings[j].0,
-                                openings[j].1,
+                                "seed {seed}: entrance openings ({}, {}) and ({}, {}) in one chunk are only {distance} apart (ENTRANCE_MIN_SPACING = {})",
+                                isolated[i].0,
+                                isolated[i].1,
+                                isolated[j].0,
+                                isolated[j].1,
                                 voxels::ENTRANCE_MIN_SPACING
                             );
                         }
@@ -1212,7 +1234,7 @@ mod tests {
                 "seed {seed} window chunks ({cx0},{cz0})-({cx1},{cz1}) should contain entrance openings"
             );
             println!(
-                "seed {seed}: {entrances} entrance openings in chunks ({cx0},{cz0})-({cx1},{cz1})"
+                "seed {seed}: {entrances} breached openings (entrance-pass + ravine cuts) in chunks ({cx0},{cz0})-({cx1},{cz1})"
             );
         }
     }
@@ -1548,6 +1570,124 @@ mod tests {
             "{floating} ore cells float in air (invariant: 0)"
         );
         println!("ore invariant: {ore_cells} ore cells, floating-in-air 0 (owner window)");
+    }
+
+    /// Cave-system S5 (§8 S5 (c)): ravine-bottom cave connectivity. Samples
+    /// regions deterministically until one has a ravine (at the 25% default,
+    /// the miss probability over 32 regions is ~0.75^32 ≈ 1e-4 — not flaky),
+    /// then floods the final air from the mid-path ravine bottom cell and
+    /// requires the component to contain a pre-existing cave cell (AIR in the
+    /// pre-ravine carve snapshot, below its own column's surface): the ravine
+    /// bottom connects to the cave network, not a dead-end shaft.
+    /// Interpretation recorded in the change log: "connects to" is checked
+    /// strictly — the flood must touch pre-existing cave air; a ravine that
+    /// never intersects cave air fails loudly (it would be a real finding).
+    #[test]
+    fn ravine_bottoms_connect_to_cave_air() {
+        let terrain = Terrain::with_seed(2644525440);
+        let neighbors: [(i32, i32, i32); 6] = [
+            (1, 0, 0),
+            (-1, 0, 0),
+            (0, 1, 0),
+            (0, -1, 0),
+            (0, 0, 1),
+            (0, 0, -1),
+        ];
+        let mut ravines_checked = 0usize;
+        for region_index in 0..32 {
+            let rx = region_index % 6;
+            let rz = region_index / 6;
+            let Some((path, _width, depth)) =
+                voxels::ravine_test_seams::region_ravine_plan(&terrain, rx, rz)
+            else {
+                continue;
+            };
+            // Mid-path column: interior of the cut, not the tip.
+            let &(px, pz) = &path[path.len() / 2];
+            let (cx, cz) = (px.div_euclid(CHUNK_SIZE), pz.div_euclid(CHUNK_SIZE));
+            let mut generated = terrain.clone();
+            for dx in -1..=1 {
+                for dz in -1..=1 {
+                    generated.chunk_voxels(cx + dx, cz + dz);
+                }
+            }
+            let voxels = generated.get_voxels(cx, cz).unwrap();
+            let lx = px.rem_euclid(CHUNK_SIZE);
+            let lz = pz.rem_euclid(CHUNK_SIZE);
+            let height = generated
+                .height_at(px, pz)
+                .clamp(voxels::WORLD_FLOOR, voxels::WORLD_CEIL - 1);
+            let bottom_y = (height - depth).max(voxels::WORLD_FLOOR + 1);
+            assert_eq!(
+                voxels.get(lx, bottom_y, lz),
+                voxels::AIR,
+                "the ravine bottom cell ({px}, {bottom_y}, {pz}) must be carved"
+            );
+            // Pre-ravine snapshots for the 3x3 window (cave air = snapshot AIR).
+            let mut snapshots = std::collections::HashMap::new();
+            for dx in -1..=1 {
+                for dz in -1..=1 {
+                    snapshots.insert(
+                        (cx + dx, cz + dz),
+                        voxels::ravine_test_seams::carve_snapshot(&generated, cx + dx, cz + dz),
+                    );
+                }
+            }
+            // Flood the final air from the bottom cell; a visited cell that is
+            // pre-existing cave air (snapshot AIR, below its own column's
+            // surface) proves the connection.
+            let mut visited = std::collections::HashSet::new();
+            let mut queue = std::collections::VecDeque::new();
+            visited.insert((px, bottom_y, pz));
+            queue.push_back((px, bottom_y, pz));
+            let mut connected = false;
+            let mut visited_count = 0usize;
+            while let Some((x, y, z)) = queue.pop_front() {
+                visited_count += 1;
+                if visited_count > 300_000 {
+                    break;
+                }
+                let height_own = generated
+                    .height_at(x, z)
+                    .clamp(voxels::WORLD_FLOOR, voxels::WORLD_CEIL - 1);
+                if y <= height_own {
+                    let (ncx, ncz) = (x.div_euclid(CHUNK_SIZE), z.div_euclid(CHUNK_SIZE));
+                    if let Some(snapshot) = snapshots.get(&(ncx, ncz)) {
+                        let (nlx, nlz) = (x.rem_euclid(CHUNK_SIZE), z.rem_euclid(CHUNK_SIZE));
+                        if snapshot.get(nlx, y, nlz) == voxels::AIR {
+                            connected = true;
+                            break;
+                        }
+                    }
+                }
+                for &(dx, dy, dz) in &neighbors {
+                    let (nx, ny, nz) = (x + dx, y + dy, z + dz);
+                    let (ncx, ncz) = (nx.div_euclid(CHUNK_SIZE), nz.div_euclid(CHUNK_SIZE));
+                    if !snapshots.contains_key(&(ncx, ncz)) || visited.contains(&(nx, ny, nz)) {
+                        continue;
+                    }
+                    let v = generated.get_voxels(ncx, ncz).unwrap();
+                    let (nlx, nlz) = (nx.rem_euclid(CHUNK_SIZE), nz.rem_euclid(CHUNK_SIZE));
+                    if v.get(nlx, ny, nlz) == voxels::AIR {
+                        visited.insert((nx, ny, nz));
+                        queue.push_back((nx, ny, nz));
+                    }
+                }
+            }
+            ravines_checked += 1;
+            assert!(
+                connected,
+                "the ravine bottom at ({px}, {bottom_y}, {pz}) does not connect to pre-existing cave air (flood visited {visited_count} cells)"
+            );
+            println!(
+                "ravine connectivity: bottom ({px}, {bottom_y}, {pz}) connects to cave air (flood {visited_count} cells)"
+            );
+            break; // one ravine is the S5 (c) acceptance subject
+        }
+        assert!(
+            ravines_checked > 0,
+            "no sampled region contains a ravine — the S5 ravine pass is not firing (chance 25% per 8x8 region)"
+        );
     }
 
     /// Cave-system S4 (§7.3): bedrock intact — the voxels::WORLD_FLOOR layer is solid

@@ -171,6 +171,7 @@ pub fn generate_chunk(terrain: &Terrain, chunk_x: i32, chunk_z: i32) -> ChunkVox
         }
     }
     carve_caves(&mut voxels, terrain, chunk_x, chunk_z, &heights);
+    ravine_pass(&mut voxels, terrain, chunk_x, chunk_z, &heights);
     entrance_pass(&mut voxels, &heights);
     place_ores(&mut voxels, terrain, chunk_x, chunk_z);
     super::trees::stamp_trees(terrain, &mut voxels, chunk_x, chunk_z);
@@ -742,6 +743,180 @@ fn entrance_pass(voxels: &mut ChunkVoxels, heights: &[i32; (CHUNK_SIZE * CHUNK_S
                 voxels.set(x, y, z, AIR);
             }
         }
+    }
+}
+
+// --- Cave-system S5: ravines (§3.2/§8 S5) — rare post-1.8 surface cuts,
+// owner-gated at playtest. Default chance 25% per 8x8-chunk region
+// (512x512 blocks, independent of CAVE_REGION_CHUNKS); setting
+// RAVINE_CHANCE to 0 turns ravines off (code stays, gated) — the owner may
+// accept or reject either way, with a DECISIONS entry recorded either way.
+//
+// Mechanism (deterministic, pure): each chunk enumerates its OWN 8x8-region
+// ravine roll (region-seeded hash). If the region rolls a ravine, a seeded
+// land start walks a curved path (<= 1 block per step per coordinate — the
+// same envelope invariant as the carvers), carving a width x width vertical
+// cut from each column's surface down to depth. The cut intersects cave air
+// along its length, so the ravine bottom connects to (or seeds) the cave
+// network. The path is clipped to the region boundary and stops at ocean
+// columns: no ravine in ocean columns. All chunks of a region compute the
+// IDENTICAL path from the region seed, so carving is seamless within the
+// region; neighbouring regions enumerate their own roll (a ravine never
+// crosses a region border), so per-chunk evaluation stays pure and
+// order-independent (TECHNICAL.md determinism rule).
+
+const RAVINE_REGION_CHUNKS: i32 = 8;
+/// Per 8x8-chunk region (§3.2, owner-tunable; 0 = ravines off).
+const RAVINE_CHANCE: f64 = 0.25;
+const RAVINE_WIDTH_LO: i32 = 5;
+const RAVINE_WIDTH_HI: i32 = 15;
+const RAVINE_DEPTH_LO: i32 = 40;
+const RAVINE_DEPTH_HI: i32 = 80;
+/// Path length is free (§3.2 pins width/depth/chance, not length) — the
+/// chosen values are recorded in the spec change log.
+const RAVINE_PATH_STEPS_LO: i32 = 60;
+const RAVINE_PATH_STEPS_HI: i32 = 140;
+/// Bounded search for a land start (an ocean start means no ravine this region).
+const RAVINE_START_TRIES: u32 = 64;
+
+/// One region's ravine: path columns + carved width/depth. A pure function
+/// of (world seed, region coords) — never of generation order.
+struct RavinePlan {
+    path: Vec<(i32, i32)>,
+    width: i32,
+    depth: i32,
+}
+
+/// Region seed for the ravine roll — a different mix from cave_region_seed
+/// so the two feature rolls do not correlate.
+fn ravine_region_seed(seed: u32, rx: i32, rz: i32) -> u32 {
+    let mut value =
+        seed ^ (rx as u32).wrapping_mul(0x9e3779b1) ^ (rz as u32).wrapping_mul(0x85ebca77);
+    value ^= value >> 17;
+    value = value.wrapping_mul(0xc2b2ae35);
+    value ^= value >> 13;
+    value = value.wrapping_mul(0x27d4eb2f);
+    value ^ (value >> 16)
+}
+
+fn ravine_plan(terrain: &Terrain, rx: i32, rz: i32) -> Option<RavinePlan> {
+    let region_seed = ravine_region_seed(terrain.seed(), rx, rz);
+    let roll = (ore_mix(region_seed, 0, 4242) % 1000) as f64 / 1000.0;
+    if roll >= RAVINE_CHANCE {
+        return None;
+    }
+    let region_w = RAVINE_REGION_CHUNKS * CHUNK_SIZE;
+    let region_x0 = rx * region_w;
+    let region_z0 = rz * region_w;
+    // Seeded land start (bounded tries).
+    let mut start = None;
+    for try_index in 0..RAVINE_START_TRIES {
+        let h = ore_mix(region_seed, 1 + try_index, 909);
+        let sx = region_x0 + (h % region_w as u32) as i32;
+        let sz = region_z0 + ((h >> 8) % region_w as u32) as i32;
+        if terrain.height_at(sx, sz) >= SEA_LEVEL {
+            start = Some((sx, sz));
+            break;
+        }
+    }
+    let (mut x, mut z) = start?;
+    let mut rng = WalkRng(ore_mix(region_seed, 2, 0x51ab) as u64);
+    let width = rng.range(RAVINE_WIDTH_LO, RAVINE_WIDTH_HI);
+    let depth = rng.range(RAVINE_DEPTH_LO, RAVINE_DEPTH_HI);
+    let steps = rng.range(RAVINE_PATH_STEPS_LO, RAVINE_PATH_STEPS_HI);
+    let mut theta = rng.next_f64() * std::f64::consts::TAU;
+    let mut path: Vec<(i32, i32)> = Vec::new();
+    for _ in 0..steps {
+        if terrain.height_at(x, z) < SEA_LEVEL {
+            break; // no ravine in ocean columns
+        }
+        if x < region_x0 || x >= region_x0 + region_w || z < region_z0 || z >= region_z0 + region_w
+        {
+            break; // confined to the region
+        }
+        path.push((x, z));
+        theta += (rng.next_f64() - 0.5) * 0.9;
+        x += theta.cos().round() as i32;
+        z += theta.sin().round() as i32;
+    }
+    if path.is_empty() {
+        return None;
+    }
+    Some(RavinePlan { path, width, depth })
+}
+
+fn ravine_pass(
+    voxels: &mut ChunkVoxels,
+    terrain: &Terrain,
+    chunk_x: i32,
+    chunk_z: i32,
+    heights: &[i32; (CHUNK_SIZE * CHUNK_SIZE) as usize],
+) {
+    let rx = chunk_x.div_euclid(RAVINE_REGION_CHUNKS);
+    let rz = chunk_z.div_euclid(RAVINE_REGION_CHUNKS);
+    let Some(plan) = ravine_plan(terrain, rx, rz) else {
+        return;
+    };
+    let origin_x = chunk_x * CHUNK_SIZE;
+    let origin_z = chunk_z * CHUNK_SIZE;
+    let half = plan.width / 2;
+    for &(px, pz) in &plan.path {
+        // Carve the width x width vertical cut at this path column, clipped
+        // to this chunk's footprint (every chunk of the region carves only
+        // its own cells — all compute the identical path, so borders are
+        // seamless). Each footprint column is cut from its own surface
+        // (y == height) down to height - depth: never above the surface,
+        // never into the bedrock floor layer.
+        let lx0 = (px - half - origin_x).max(0);
+        let lx1 = (px + half - origin_x).min(CHUNK_SIZE - 1);
+        let lz0 = (pz - half - origin_z).max(0);
+        let lz1 = (pz + half - origin_z).min(CHUNK_SIZE - 1);
+        for lx in lx0..=lx1 {
+            for lz in lz0..=lz1 {
+                let col_height = heights[(lx * CHUNK_SIZE + lz) as usize];
+                let bottom = (col_height - plan.depth).max(WORLD_FLOOR + 1);
+                for y in bottom..=col_height {
+                    if voxels.get(lx, y, lz) != AIR {
+                        voxels.set(lx, y, lz, AIR);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Cave-system S5 test seams (§8 S5 acceptance (c)): regenerate a chunk's
+/// post-carve state (fill_column + carve_caves — the state before the
+/// ravine/entrance passes) and recompute a region's ravine plan. Pure; used
+/// by tests to distinguish ravine-carved cells from pre-existing cave air
+/// and to find ravine regions without generating whole windows.
+#[cfg(test)]
+pub mod ravine_test_seams {
+    use super::*;
+
+    pub fn carve_snapshot(terrain: &Terrain, chunk_x: i32, chunk_z: i32) -> ChunkVoxels {
+        let mut voxels = ChunkVoxels::new();
+        let mut heights = [0_i32; (CHUNK_SIZE * CHUNK_SIZE) as usize];
+        let origin_x = chunk_x * CHUNK_SIZE;
+        let origin_z = chunk_z * CHUNK_SIZE;
+        for x in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                let wx = origin_x + x;
+                let wz = origin_z + z;
+                let column = column_at(terrain, wx, wz);
+                heights[(x * CHUNK_SIZE + z) as usize] =
+                    fill_column(&mut voxels, terrain, x, z, wx, wz, &column);
+            }
+        }
+        carve_caves(&mut voxels, terrain, chunk_x, chunk_z, &heights);
+        voxels
+    }
+
+    /// A region's ravine plan: (path columns, width, depth).
+    pub type RegionRavinePlan = (Vec<(i32, i32)>, i32, i32);
+
+    pub fn region_ravine_plan(terrain: &Terrain, rx: i32, rz: i32) -> Option<RegionRavinePlan> {
+        ravine_plan(terrain, rx, rz).map(|plan| (plan.path, plan.width, plan.depth))
     }
 }
 
