@@ -296,47 +296,78 @@ impl Game {
         )
     }
 
-    /// Raycast from camera position in look direction, returns hit block position and face normal.
+    /// Raycast from camera position in look direction, returns hit block
+    /// position and face normal. The normal comes from the block face the ray
+    /// crossed between successive samples (consolidation Step 6.1 / finding
+    /// N5): the changed axis plus the movement direction is the face, so
+    /// diagonal approaches yield a sane single-axis normal and placement can
+    /// never target the hit block itself.
     pub fn raycast(&self, max_distance: f32) -> Option<(Vec3, Vec3)> {
         let origin = self.position;
         let direction = self.forward().normalize();
-        
-        // Step along ray in small increments
+
+        // Step along the ray in small increments. Blocks are 1.0 wide and each
+        // step moves at most 0.1 per axis, so no block is skipped.
         let step_size = 0.1;
         let steps = (max_distance / step_size) as i32;
-        
+
+        let mut prev = (
+            origin.x.floor() as i32,
+            origin.y.floor() as i32,
+            origin.z.floor() as i32,
+        );
+
         for i in 0..steps {
             let t = i as f32 * step_size;
             let point = origin + direction * t;
-            
-            // Convert to block coordinates (floor to get block index)
-            let bx = point.x.floor() as i32;
-            let by = point.y.floor() as i32;
-            let bz = point.z.floor() as i32;
-            
-            // Check if this block position is solid
-            if self.is_block_solid(bx, by, bz) {
-                // Calculate face normal based on which face we hit
-                let local = point - Vec3::new(bx as f32, by as f32, bz as f32);
-                
-                let normal = if local.x < 0.1 {
-                    Vec3::new(-1.0, 0.0, 0.0)
-                } else if local.x > 0.9 {
-                    Vec3::new(1.0, 0.0, 0.0)
-                } else if local.y < 0.1 {
-                    Vec3::new(0.0, -1.0, 0.0)
-                } else if local.y > 0.9 {
-                    Vec3::new(0.0, 1.0, 0.0)
-                } else if local.z < 0.1 {
-                    Vec3::new(0.0, 0.0, -1.0)
-                } else {
-                    Vec3::new(0.0, 0.0, 1.0)
-                };
-                
-                return Some((Vec3::new(bx as f32, by as f32, bz as f32), normal));
+            let cur = (
+                point.x.floor() as i32,
+                point.y.floor() as i32,
+                point.z.floor() as i32,
+            );
+
+            if cur != prev {
+                // The ray crossed a block face between samples: the face is
+                // the plane between prev and cur, and the normal points back
+                // along the movement. When one step clipped a corner and two
+                // axes changed, the latest crossing is the entry face.
+                let mut normal = Vec3::new(0.0, 0.0, 0.0);
+                let mut latest = f32::NEG_INFINITY;
+                for axis in 0..3 {
+                    let (delta, cur_c, origin_c, dir_c) = match axis {
+                        0 => (cur.0 - prev.0, cur.0, origin.x, direction.x),
+                        1 => (cur.1 - prev.1, cur.1, origin.y, direction.y),
+                        _ => (cur.2 - prev.2, cur.2, origin.z, direction.z),
+                    };
+                    if delta == 0 {
+                        continue; // axis did not change; no face crossed
+                    }
+                    // Moving positive crosses the plane at the cur-side edge;
+                    // moving negative crosses at the prev-side edge.
+                    let boundary = if delta > 0 { cur_c as f32 } else { cur_c as f32 + 1.0 };
+                    let crossing = (boundary - origin_c) / dir_c;
+                    if crossing > latest {
+                        latest = crossing;
+                        let sign = if delta > 0 { -1.0 } else { 1.0 };
+                        normal = match axis {
+                            0 => Vec3::new(sign, 0.0, 0.0),
+                            1 => Vec3::new(0.0, sign, 0.0),
+                            _ => Vec3::new(0.0, 0.0, sign),
+                        };
+                    }
+                }
+
+                if self.is_block_solid(cur.0, cur.1, cur.2) {
+                    return Some((
+                        Vec3::new(cur.0 as f32, cur.1 as f32, cur.2 as f32),
+                        normal,
+                    ));
+                }
             }
+
+            prev = cur;
         }
-        
+
         None
     }
 
@@ -467,6 +498,122 @@ mod tests {
         game.position = Vec3::new(10.5, 50.0, 10.5);
         assert_eq!(game.terrain.voxel_at(40, 170, 40), voxels::AIR);
         assert!(game.can_place_at(40, 170, 40));
+    }
+
+    // --- Raycast face normals (consolidation Step 6.1 / finding N5) ---
+
+    /// A cleared game with a single isolated stone block at (32, 30, 32), so
+    /// raycasts observe exactly one hit target. All cameras stay inside
+    /// chunk (0, 0).
+    fn raycast_scene() -> Game {
+        let mut game = cleared_game();
+        game.terrain.set_voxel(32, 30, 32, Material::Stone as u8);
+        game
+    }
+
+    fn assert_single_axis(normal: Vec3) {
+        let non_zero = (normal.x.abs() > 0.5) as u8
+            + (normal.y.abs() > 0.5) as u8
+            + (normal.z.abs() > 0.5) as u8;
+        assert_eq!(non_zero, 1, "normal must be a single axis, got {normal:?}");
+    }
+
+    #[test]
+    fn ray_from_the_plus_z_side_hits_the_plus_z_face() {
+        let mut game = raycast_scene();
+        game.position = Vec3::new(32.5, 30.5, 35.5);
+        game.yaw = 0.0; // forward = -z
+        game.pitch = 0.0;
+        let (hit, normal) = game.raycast(10.0).expect("ray should hit the block");
+        assert_eq!(hit, Vec3::new(32.0, 30.0, 32.0));
+        assert_eq!(normal, Vec3::new(0.0, 0.0, 1.0));
+    }
+
+    #[test]
+    fn ray_from_the_minus_z_side_hits_the_minus_z_face() {
+        let mut game = raycast_scene();
+        game.position = Vec3::new(32.5, 30.5, 29.5);
+        game.yaw = 180.0; // forward = +z
+        game.pitch = 0.0;
+        let (hit, normal) = game.raycast(10.0).expect("ray should hit the block");
+        assert_eq!(hit, Vec3::new(32.0, 30.0, 32.0));
+        assert_eq!(normal, Vec3::new(0.0, 0.0, -1.0));
+    }
+
+    #[test]
+    fn ray_from_the_plus_x_side_hits_the_plus_x_face() {
+        let mut game = raycast_scene();
+        game.position = Vec3::new(35.5, 30.5, 32.5);
+        game.yaw = -90.0; // forward = -x
+        game.pitch = 0.0;
+        let (hit, normal) = game.raycast(10.0).expect("ray should hit the block");
+        assert_eq!(hit, Vec3::new(32.0, 30.0, 32.0));
+        assert_eq!(normal, Vec3::new(1.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn ray_from_the_minus_x_side_hits_the_minus_x_face() {
+        let mut game = raycast_scene();
+        game.position = Vec3::new(29.5, 30.5, 32.5);
+        game.yaw = 90.0; // forward = +x
+        game.pitch = 0.0;
+        let (hit, normal) = game.raycast(10.0).expect("ray should hit the block");
+        assert_eq!(hit, Vec3::new(32.0, 30.0, 32.0));
+        assert_eq!(normal, Vec3::new(-1.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn ray_from_above_hits_the_top_face() {
+        let mut game = raycast_scene();
+        game.position = Vec3::new(32.5, 33.5, 32.5);
+        game.yaw = 0.0;
+        game.pitch = -90.0; // forward = -y
+        let (hit, normal) = game.raycast(10.0).expect("ray should hit the block");
+        assert_eq!(hit, Vec3::new(32.0, 30.0, 32.0));
+        assert_eq!(normal, Vec3::new(0.0, 1.0, 0.0));
+    }
+
+    #[test]
+    fn ray_from_below_hits_the_bottom_face() {
+        let mut game = raycast_scene();
+        game.position = Vec3::new(32.5, 27.5, 32.5);
+        game.yaw = 0.0;
+        game.pitch = 90.0; // forward = +y
+        let (hit, normal) = game.raycast(10.0).expect("ray should hit the block");
+        assert_eq!(hit, Vec3::new(32.0, 30.0, 32.0));
+        assert_eq!(normal, Vec3::new(0.0, -1.0, 0.0));
+    }
+
+    #[test]
+    fn diagonal_approach_returns_a_sane_single_axis_normal() {
+        let mut game = raycast_scene();
+        // Exact 45-degree corner approach in xz: the ray clips the block's
+        // corner, so one 0.1 step changes two axes. The normal must still be
+        // a single axis and placement must land on an adjacent air cell.
+        game.position = Vec3::new(35.5, 30.5, 35.5);
+        game.yaw = -45.0;
+        game.pitch = 0.0;
+        let (hit, normal) = game.raycast(10.0).expect("ray should hit the block");
+        assert_eq!(hit, Vec3::new(32.0, 30.0, 32.0));
+        assert_single_axis(normal);
+        let target = hit + normal;
+        assert_ne!(target, hit, "placement must never target the hit block");
+        assert_eq!(game.terrain.voxel_at(target.x as i32, target.y as i32, target.z as i32), voxels::AIR);
+    }
+
+    #[test]
+    fn diagonal_approach_normal_is_the_face_crossed_last() {
+        let mut game = raycast_scene();
+        // Aim at (32.9, 30.5, 32.9) from (35.5, 30.5, 35.6): the ray crosses
+        // the x=33 plane a hair before the z=33 plane, but both crossings land
+        // in the same 0.1 step, and the z crossing is the one that actually
+        // enters the target block — the normal must be +z.
+        game.position = Vec3::new(35.5, 30.5, 35.6);
+        game.yaw = (-2.6f32).atan2(2.7f32).to_degrees();
+        game.pitch = 0.0;
+        let (hit, normal) = game.raycast(10.0).expect("ray should hit the block");
+        assert_eq!(hit, Vec3::new(32.0, 30.0, 32.0));
+        assert_eq!(normal, Vec3::new(0.0, 0.0, 1.0));
     }
 
     // --- Walking-physics floor scenarios (consolidation Step 3.1 / finding N1) ---
