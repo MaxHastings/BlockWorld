@@ -26,6 +26,7 @@ pub mod trees;
 pub struct Terrain {
     seed: u32,
     noise: Perlin,
+    cave_noise: Perlin,
     generation: u64,
     voxels: HashMap<(i32, i32), voxels::ChunkVoxels>,
     /// Player edits keyed by world coordinates. These survive chunk
@@ -48,6 +49,7 @@ impl Terrain {
         Self {
             seed,
             noise: Perlin::new(seed),
+            cave_noise: Perlin::new(seed.wrapping_add(12345)),
             generation: 0,
             voxels: HashMap::new(),
             edits: HashMap::new(),
@@ -76,6 +78,7 @@ impl Terrain {
         if self.seed != seed {
             self.seed = seed;
             self.noise = Perlin::new(seed);
+            self.cave_noise = Perlin::new(seed.wrapping_add(12345));
             self.generation = self.generation.wrapping_add(1);
             self.voxels.clear();
             self.edits.clear();
@@ -122,17 +125,36 @@ impl Terrain {
     }
 
     pub fn andesite_at(&self, x: i32, y: i32, z: i32) -> bool {
-        // The slow horizontal warp bends broad rock patches around the cliff.
-        // Including height keeps a tall wall from inheriting one column color.
-        let warp = self
-            .noise
-            .get([x as f64 / 88.0 + 211.0, z as f64 / 88.0 + 389.0])
-            * 7.0;
+        self.andesite_at_warp(x, y, z, self.andesite_warp(x, z))
+    }
+
+    /// The slow horizontal warp bends broad rock patches around the cliff.
+    /// Including height keeps a tall wall from inheriting one column color;
+    /// the warp itself is a pure function of (x, z), so column loops hoist it.
+    pub fn andesite_warp(&self, x: i32, z: i32) -> f64 {
+        self.noise.get([x as f64 / 88.0 + 211.0, z as f64 / 88.0 + 389.0]) * 7.0
+    }
+
+    pub fn andesite_at_warp(&self, x: i32, y: i32, z: i32, warp: f64) -> bool {
         self.noise.get([
             x as f64 / 34.0 + 503.0,
             (y as f64 + warp) / 20.0 - 207.0,
             z as f64 / 34.0 + 139.0,
         ]) > 0.15
+    }
+
+    /// Raw cavern noise; caves carve where it exceeds the threshold.
+    pub fn cave_cavern_noise(&self, x: i32, y: i32, z: i32) -> f64 {
+        self.cave_noise.get([x as f64 / 42.0, y as f64 / 30.0, z as f64 / 42.0])
+    }
+
+    /// Raw tunnel noise; caves carve near its zero band.
+    pub fn cave_tunnel_noise(&self, x: i32, y: i32, z: i32) -> f64 {
+        self.cave_noise.get([
+            x as f64 / 65.0 + 311.0,
+            y as f64 / 45.0 - 173.0,
+            z as f64 / 65.0 + 97.0,
+        ])
     }
 
     pub fn detail_hash(&self, x: i32, z: i32) -> u32 {
@@ -197,6 +219,18 @@ impl Terrain {
             voxels::is_liquid_id(material)
         } else {
             false
+        }
+    }
+
+    /// Material ID at a world position; AIR when nothing is known there.
+    pub fn voxel_at(&self, wx: i32, wy: i32, wz: i32) -> u8 {
+        let (cx, cz) = (wx.div_euclid(CHUNK_SIZE), wz.div_euclid(CHUNK_SIZE));
+        if let Some(voxels) = self.get_voxels(cx, cz) {
+            voxels.get(wx.rem_euclid(CHUNK_SIZE), wy, wz.rem_euclid(CHUNK_SIZE))
+        } else if let Some(&material) = self.edits.get(&(wx, wy, wz)) {
+            material
+        } else {
+            voxels::AIR
         }
     }
 
@@ -489,6 +523,48 @@ mod tests {
         let above = terrain.height_at(hx, hz) + 1;
         terrain.set_voxel(hx, above, hz, material::Material::Water as u8);
         assert!(terrain.is_liquid(hx, above, hz));
+    }
+
+    #[test]
+    fn cave_porosity_stays_in_range() {
+        let mut terrain = Terrain::with_seed(42);
+        let mut carved = 0_u64;
+        let mut solid = 0_u64;
+        for cx in 0..2 {
+            for cz in 0..2 {
+                terrain.chunk_voxels(cx, cz);
+                let voxels = terrain.get_voxels(cx, cz).unwrap();
+                for x in 0..CHUNK_SIZE {
+                    for z in 0..CHUNK_SIZE {
+                        let height = terrain.height_at(cx * CHUNK_SIZE + x, cz * CHUNK_SIZE + z);
+                        let crust = (height - 3).min(voxels::WORLD_CEIL - 1);
+                        for y in (voxels::WORLD_FLOOR + 1)..=crust {
+                            if voxels.get(x, y, z) == voxels::AIR {
+                                carved += 1;
+                            } else {
+                                solid += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let porosity = carved as f64 / (carved + solid) as f64 * 100.0;
+        // Tuned to ~7.9% at seed 42; the range catches catastrophic drift.
+        assert!(
+            (3.0..=12.0).contains(&porosity),
+            "cave porosity {porosity:.2}% out of range"
+        );
+    }
+
+    #[test]
+    fn bedrock_floor_is_unbreakable() {
+        let mut terrain = Terrain::with_seed(42);
+        terrain.chunk_voxels(0, 0);
+        let floor_material = terrain.voxel_at(0, voxels::WORLD_FLOOR, 0);
+        assert_eq!(floor_material, material::Material::Bedrock as u8);
+        assert!(voxels::is_bedrock(floor_material));
+        assert!(terrain.is_solid(0, voxels::WORLD_FLOOR, 0));
     }
 
     #[test]

@@ -151,11 +151,13 @@ fn run() -> Result<(), String> {
                                             let by = block_pos.y as i32;
                                             let bz = block_pos.z as i32;
 
-                                            // Remove the voxel (set to air)
-                                            use crate::terrain::voxels::AIR;
-                                            game.terrain.set_voxel(bx, by, bz, AIR);
+                                            // Remove the voxel, except the unbreakable bedrock floor.
+                                            use crate::terrain::voxels::{AIR, is_bedrock};
+                                            if !is_bedrock(game.terrain.voxel_at(bx, by, bz)) {
+                                                game.terrain.set_voxel(bx, by, bz, AIR);
 
-                                            mark_edited_chunks(&mut renderer, bx, bz);
+                                                mark_edited_chunks(&mut renderer, bx, bz);
+                                            }
                                         }
                                     }
                                     MouseButton::Right => {

@@ -91,6 +91,12 @@ pub fn is_liquid_id(material: u8) -> bool {
     material != AIR && Material::from(material as u32).class() == BlockClass::Liquid
 }
 
+/// The world floor layer is unbreakable bedrock.
+#[inline]
+pub fn is_bedrock(material: u8) -> bool {
+    material == Material::Bedrock as u8
+}
+
 /// Generate voxel data for a chunk from terrain noise.
 ///
 /// Materials follow the same rules as the old heightmap mesher:
@@ -115,6 +121,7 @@ pub fn generate_chunk(terrain: &Terrain, chunk_x: i32, chunk_z: i32) -> ChunkVox
                 fill_column(&mut voxels, terrain, x, z, wx, wz, &column);
         }
     }
+    carve_caves(&mut voxels, terrain, chunk_x, chunk_z, &heights);
     super::trees::stamp_trees(terrain, &mut voxels, chunk_x, chunk_z);
     fill_water(&mut voxels, &heights);
 
@@ -144,10 +151,11 @@ fn fill_column(
         && height >= SEA_LEVEL - 3
         && height <= SEA_LEVEL + 2;
     let sandy = desert || beach;
+    let andesite_warp = terrain.andesite_warp(wx, wz);
 
     for y in WORLD_FLOOR..=height {
         let material = if y == WORLD_FLOOR {
-            Material::Stone as u8
+            Material::Bedrock as u8
         } else if y == height {
             if sandy {
                 Material::Sand as u8
@@ -156,7 +164,7 @@ fn fill_column(
                     Ground::Grass { .. } => Material::GrassTop as u8,
                     Ground::Snow => Material::Snow as u8,
                     Ground::Rock { .. } => {
-                        if terrain.andesite_at(wx, y, wz) {
+                        if terrain.andesite_at_warp(wx, y, wz, andesite_warp) {
                             Material::Andesite as u8
                         } else {
                             Material::Stone as u8
@@ -170,7 +178,7 @@ fn fill_column(
             } else {
                 Material::Dirt as u8
             }
-        } else if terrain.andesite_at(wx, y, wz) {
+        } else if terrain.andesite_at_warp(wx, y, wz, andesite_warp) {
             Material::Andesite as u8
         } else {
             Material::Stone as u8
@@ -199,6 +207,127 @@ fn fill_water(
             }
         }
     }
+}
+
+/// Carve cave systems through the underground, keeping the surface crust and
+/// the bedrock floor intact. Noise is sampled on a 2-voxel lattice and
+/// trilinearly interpolated: the noise scales are far coarser than the lattice,
+/// so cave shapes stay smooth while noise samples drop roughly 8x.
+fn carve_caves(
+    voxels: &mut ChunkVoxels,
+    terrain: &Terrain,
+    chunk_x: i32,
+    chunk_z: i32,
+    heights: &[i32; (CHUNK_SIZE * CHUNK_SIZE) as usize],
+) {
+    const CAVERN_THRESHOLD: f64 = 0.53;
+    const TUNNEL_THRESHOLD: f64 = 0.014;
+
+    let origin_x = chunk_x * CHUNK_SIZE;
+    let origin_z = chunk_z * CHUNK_SIZE;
+    let top = heights
+        .iter()
+        .map(|height| height - 3)
+        .max()
+        .unwrap_or(WORLD_FLOOR)
+        .min(WORLD_CEIL - 1);
+    if top <= WORLD_FLOOR {
+        return;
+    }
+
+    let lattice_x = (CHUNK_SIZE / 2 + 1) as usize;
+    let lattice_z = lattice_x;
+    let lattice_y = ((top - WORLD_FLOOR) / 2 + 1) as usize;
+    let layer = lattice_x * lattice_z;
+    let mut caverns = vec![0.0f64; layer * lattice_y];
+    let mut tunnels = vec![0.0f64; layer * lattice_y];
+    for k in 0..lattice_y {
+        let wy = WORLD_FLOOR + 2 * k as i32;
+        for j in 0..lattice_z {
+            let wz = origin_z + 2 * j as i32;
+            for i in 0..lattice_x {
+                let wx = origin_x + 2 * i as i32;
+                let index = k * layer + j * lattice_x + i;
+                caverns[index] = terrain.cave_cavern_noise(wx, wy, wz);
+                tunnels[index] = terrain.cave_tunnel_noise(wx, wy, wz);
+            }
+        }
+    }
+
+    for x in 0..CHUNK_SIZE {
+        let fx = (x % 2) as f64 / 2.0;
+        let i = (x / 2) as usize;
+        for z in 0..CHUNK_SIZE {
+            let fz = (z % 2) as f64 / 2.0;
+            let j = (z / 2) as usize;
+            let crust = (heights[(x * CHUNK_SIZE + z) as usize] - 3).min(WORLD_CEIL - 1);
+            for y in (WORLD_FLOOR + 1)..=crust {
+                if voxels.get(x, y, z) == AIR {
+                    continue;
+                }
+                let fy = ((y - WORLD_FLOOR) % 2) as f64 / 2.0;
+                let k = ((y - WORLD_FLOOR) / 2) as usize;
+                let k_next = (k + 1).min(lattice_y - 1);
+                let base = k * layer + j * lattice_x + i;
+                let upper = k_next * layer + j * lattice_x + i;
+                let cavern = trilinear(
+                    caverns[base],
+                    caverns[base + 1],
+                    caverns[base + lattice_x],
+                    caverns[base + lattice_x + 1],
+                    caverns[upper],
+                    caverns[upper + 1],
+                    caverns[upper + lattice_x],
+                    caverns[upper + lattice_x + 1],
+                    fx,
+                    fy,
+                    fz,
+                );
+                if cavern > CAVERN_THRESHOLD {
+                    voxels.set(x, y, z, AIR);
+                    continue;
+                }
+                let tunnel = trilinear(
+                    tunnels[base],
+                    tunnels[base + 1],
+                    tunnels[base + lattice_x],
+                    tunnels[base + lattice_x + 1],
+                    tunnels[upper],
+                    tunnels[upper + 1],
+                    tunnels[upper + lattice_x],
+                    tunnels[upper + lattice_x + 1],
+                    fx,
+                    fy,
+                    fz,
+                );
+                if tunnel.abs() < TUNNEL_THRESHOLD {
+                    voxels.set(x, y, z, AIR);
+                }
+            }
+        }
+    }
+}
+
+fn trilinear(
+    c000: f64,
+    c100: f64,
+    c010: f64,
+    c110: f64,
+    c001: f64,
+    c101: f64,
+    c011: f64,
+    c111: f64,
+    fx: f64,
+    fy: f64,
+    fz: f64,
+) -> f64 {
+    let x0 = c000 + (c100 - c000) * fx;
+    let x1 = c010 + (c110 - c010) * fx;
+    let x2 = c001 + (c101 - c001) * fx;
+    let x3 = c011 + (c111 - c011) * fx;
+    let y0 = x0 + (x1 - x0) * fy;
+    let y1 = x2 + (x3 - x2) * fy;
+    y0 + (y1 - y0) * fz
 }
 
 #[cfg(test)]
