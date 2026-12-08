@@ -8,6 +8,7 @@ struct VertexInput {
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) material: u32,
+    @location(4) light: u32,
 };
 
 struct VertexOutput {
@@ -16,6 +17,7 @@ struct VertexOutput {
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) @interpolate(flat) material: u32,
+    @location(4) @interpolate(flat) light: u32,
 };
 
 struct ShadowVertexOutput {
@@ -44,6 +46,7 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     output.normal = input.normal;
     output.uv = input.uv;
     output.material = input.material;
+    output.light = input.light;
     return output;
 }
 
@@ -169,7 +172,10 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         // Spruce leaves are grayscale so they can take on foliage color.
         albedo *= vec3<f32>(0.43, 0.95, 0.42);
     }
-    let lit = albedo * (uniforms.ambient.rgb + sun + moon);
+    let sky = f32(input.light >> 4);
+    let block = f32(input.light & 0xFu);
+    let brightness = max(sky, block) / 15.0;
+    let lit = albedo * (uniforms.ambient.rgb + sun + moon) * brightness;
     let view_direction = normalize(input.relative_position);
     var fog = sky_color(view_direction);
     var visibility = 1.0 - smoothstep(260.0, 430.0, distance);

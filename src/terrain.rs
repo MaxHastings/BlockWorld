@@ -21,6 +21,8 @@ pub mod voxels;
 pub mod voxel_mesh;
 #[path = "terrain/trees.rs"]
 pub mod trees;
+#[path = "terrain/light.rs"]
+pub mod light;
 
 #[derive(Clone)]
 pub struct Terrain {

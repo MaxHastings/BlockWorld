@@ -22,6 +22,8 @@ pub const AIR: u8 = u8::MAX;
 #[derive(Clone)]
 pub struct ChunkVoxels {
     blocks: Vec<u8>,
+    /// Highest non-air Y per column; air cells at or above it read as open sky.
+    tops: [i32; (CHUNK_SIZE * CHUNK_SIZE) as usize],
 }
 
 impl ChunkVoxels {
@@ -30,6 +32,7 @@ impl ChunkVoxels {
         let size = (CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT) as usize;
         Self {
             blocks: vec![AIR; size],
+            tops: [WORLD_FLOOR; (CHUNK_SIZE * CHUNK_SIZE) as usize],
         }
     }
 
@@ -53,6 +56,26 @@ impl ChunkVoxels {
         }
         let index = self.index(x, y, z);
         self.blocks[index] = material;
+        let column = (x * CHUNK_SIZE + z) as usize;
+        if material != AIR {
+            if y > self.tops[column] {
+                self.tops[column] = y;
+            }
+        } else if y == self.tops[column] {
+            // Digging the column top exposes the next solid below; open shafts
+            // must read as sky, so track the top honestly.
+            let mut lower = y - 1;
+            while lower > WORLD_FLOOR && self.blocks[self.index(x, lower, z)] == AIR {
+                lower -= 1;
+            }
+            self.tops[column] = lower.max(WORLD_FLOOR);
+        }
+    }
+
+    /// Highest non-air Y in the column (WORLD_FLOOR when the column is all air).
+    #[inline]
+    pub fn top(&self, x: i32, z: i32) -> i32 {
+        self.tops[(x * CHUNK_SIZE + z) as usize]
     }
 
     /// Check if a position is solid (not air, not liquid).

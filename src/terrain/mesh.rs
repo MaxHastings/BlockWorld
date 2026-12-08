@@ -1,5 +1,6 @@
 use bytemuck::{Pod, Zeroable};
 
+use super::light::PLANT_LIGHT;
 use super::map::{Column, Ground};
 use super::material::Material;
 
@@ -10,18 +11,26 @@ pub struct Vertex {
     pub normal: [f32; 3],
     pub uv: [f32; 2],
     pub material: u32,
+    pub light: u32,
     pub block_x: i32,
     pub block_y: i32,
     pub block_z: i32,
 }
 
 impl Vertex {
-    pub fn new(position: [f32; 3], normal: [f32; 3], uv: [f32; 2], material: u32) -> Self {
+    pub fn new(
+        position: [f32; 3],
+        normal: [f32; 3],
+        uv: [f32; 2],
+        material: u32,
+        light: u32,
+    ) -> Self {
         Self {
             position,
             normal,
             uv,
             material,
+            light,
             block_x: 0,
             block_y: 0,
             block_z: 0,
@@ -87,6 +96,7 @@ pub(crate) fn plant_quads(
             ],
             [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
             material,
+            PLANT_LIGHT,
         );
     }
 }
@@ -97,8 +107,9 @@ fn quad(
     positions: [[f32; 3]; 4],
     uv: [[f32; 2]; 4],
     material: Material,
+    light: u32,
 ) {
     for i in [0, 1, 2, 0, 2, 3] {
-        vertices.push(Vertex::new(positions[i], normal, uv[i], material as u32));
+        vertices.push(Vertex::new(positions[i], normal, uv[i], material as u32, light));
     }
 }

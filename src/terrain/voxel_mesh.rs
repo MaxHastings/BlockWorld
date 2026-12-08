@@ -2,6 +2,7 @@
 //! air, with the same surface materials, world-space tiling, vegetation and
 //! trees the heightmap mesher used to produce.
 
+use super::light::{compute, WindowLight};
 use super::map::column_at;
 use super::material::{BlockClass, Material};
 use super::mesh::{plant_at, plant_quads, ChunkMesh, Vertex};
@@ -68,6 +69,7 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
 
     let origin_x = chunk_x * CHUNK_SIZE;
     let origin_z = chunk_z * CHUNK_SIZE;
+    let window_light = compute(target, north, south, west, east, chunk_x, chunk_z);
     let mut terrain_verts = Vec::new();
     let mut water_verts = Vec::new();
     let plants = Vec::new();
@@ -145,6 +147,7 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
                         wx,
                         y,
                         wz,
+                        &window_light,
                     );
                 }
                 // Bottom face (-Y): skip the world floor, nothing is below it.
@@ -163,6 +166,7 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
                         wx,
                         y,
                         wz,
+                        &window_light,
                     );
                 }
                 // North face (-Z)
@@ -181,6 +185,7 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
                         wx,
                         y,
                         wz,
+                        &window_light,
                     );
                 }
                 // South face (+Z)
@@ -199,6 +204,7 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
                         wx,
                         y,
                         wz,
+                        &window_light,
                     );
                 }
                 // West face (-X)
@@ -217,6 +223,7 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
                         wx,
                         y,
                         wz,
+                        &window_light,
                     );
                 }
                 // East face (+X)
@@ -235,6 +242,7 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
                         wx,
                         y,
                         wz,
+                        &window_light,
                     );
                 }
             }
@@ -262,8 +270,14 @@ fn emit_face(
     wx: i32,
     wy: i32,
     wz: i32,
+    window_light: &WindowLight,
 ) {
     let material = face_material(material, face);
+    let light = window_light.light_at(
+        wx + normal[0] as i32,
+        wy + normal[1] as i32,
+        wz + normal[2] as i32,
+    );
     let uv = match face {
         Face::Top | Face::Bottom => [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
         Face::Side => {
@@ -284,7 +298,7 @@ fn emit_face(
         }
     };
     for i in [0, 1, 2, 0, 2, 3] {
-        vertices.push(Vertex::new(positions[i], normal, uv[i], material as u32));
+        vertices.push(Vertex::new(positions[i], normal, uv[i], material as u32, light as u32));
     }
 }
 
@@ -569,6 +583,9 @@ mod tests {
     /// worker (a new Terrain per request, regenerating each chunk's four
     /// neighbours every time); the "persistent" strategy mirrors the new worker
     /// (one Terrain reused across requests, with distant voxels evicted).
+    /// Timing-sensitive under parallel-suite load: run standalone for perf
+    /// records with `cargo test --release profile_worker -- --nocapture`.
+    #[ignore]
     #[test]
     fn profile_worker_persistent_cache_vs_fresh() {
         use std::time::Instant;
