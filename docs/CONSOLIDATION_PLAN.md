@@ -777,3 +777,44 @@ alpha, whether mountains-at-55.7% is too dominant.
   ms/chunk fresh-per-request; ratio 2.25–2.28×. Budget 110 ms, margin ~5.9–8.8 ms.
   Golden dry-chunk hashes unchanged through Steps 1–5 (guard test green in every
   full-suite run). Test suite: 116 passed, 0 failed, 1 ignored.
+- Dec 2026 (Steps 6–8): Step 6.1 replaced the raycast fractional-position normal
+  heuristic with the crossed-axis face normal (diagonal approaches yield a sane
+  single-axis normal; 8 tests). Step 6.2 confirmed the main.rs `hit + normal`
+  placement wiring needs no change (scenario test locks it in). Step 7.1 bounded
+  torch bookkeeping (dedupe-on-place, remove-on-break; worker re-measured
+  104.0 ms/chunk). Step 7.2 documented static-water removal (DECISIONS #16).
+  Step 8 added the measurement proxies: tree density per biome (plains 4.8,
+  forest 33.1, taiga 17.4 logs/100×100; desert/mountains 0), AO distribution
+  (fraction ao<3 = 0.764, mean 1.394 over 3.38M verts), held-icon NDC bounds, and
+  the biome/ocean `material_map` example. No generation/meshing regressions;
+  golden dry hashes unchanged.
+- Dec 2026 (Step 9 — docs reconciliation): 7 doc-group commits. ROADMAP 100 ms
+  citations point at TECHNICAL.md, phases 0–7 marked complete, Current state
+  refreshed; ARCHITECTURE light.rs in module map, data flow updated, Target
+  evolution → Current state + Deferred, ADR #1 (mesh-time light) and #2
+  (edit-log persistence) written and indexed; GEN_NOTES §6 sea level fixed to 0
+  and ore table reconciled with ORE_TABLE diameters, §7 bedrock unbreakable;
+  PRODUCT "what the game is today" refreshed + change log; QA Integration moved
+  to present with the §6 scenario-test mapping; DECISIONS #17 (highlight
+  wireframe) and #18 (light-window deferral) appended; FOUNDATION_REVIEW /
+  REFACTORING / VISUAL_DIRECTION / SHADOWS marked HISTORICAL (SHADOWS numbers
+  re-verified against shadows.rs — still match); README walking description and
+  known limitations updated. SPEC_SHEET.md untouched (untracked, flagged for the
+  owner).
+- Dec 2026 (Step 10 — final verification, STOP at playtest-ready): full gate set
+  green. `cargo build --release` warning-free for our crates (only the exempt
+  `block` future-incompat notice). `cargo test --release`: **130 passed, 0 failed,
+  1 ignored**. Determinism (same-seed voxel/height tests) green. Golden dry-chunk
+  hashes unchanged through Step 7: chunk (0,1) `0x1efcdb3b90ab489b`, chunk (1,1)
+  `0x2348c4b0929c2357` (ocean-chunk prints drift after 2.1 from the intentional
+  tree/vegetation removal — unguarded, expected). §6 integration checklist: all
+  10 items map to named green tests (QA.md); the one gap — item 1's fall-into-water
+  transition — is now covered by `falling_into_water_engages_swim_physics`.
+  Worker perf (`profile_worker -- --ignored --nocapture`, standalone): clean
+  sustained runs **101.7 / 102.2 ms/chunk** persistent (fresh-per-request
+  231.8–246.4 ms/chunk; ratio 2.28–2.41×) — budget 110 ms, margin ~7.8–8.3 ms.
+  Under heavy external load (unrelated webpack builds, load avg 10–13) single runs
+  spiked to 111.6–126.4 ms — measurement artifacts, the same pattern as the
+  baseline's documented 111.4 outlier; sustained clean runs are the record.
+  **STOP: the build is playtest-ready (items 1–6 of §Playtest-ready). Item 7
+  (GUI smoke launch) is the orchestrator/product-owner task. Handed over with §7.**
