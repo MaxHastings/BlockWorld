@@ -850,3 +850,65 @@ AO darkness, steep-slope bounce, `FLOOR_LEVEL` exact value, biome balance.
   clarified the class-S sentence so the executor is the single serial owner; and
   added the missing rollback one-liners to Steps 2c/3/4/5. Tree left clean (only
   this file revised).
+- Executor (Dec 2026): ran Steps 1 → 2a → 2b → 2c → 3 (Vertex-trim half) → 5 in
+  order; Step 4 skipped (gated on the H-task `--profile` measurement). One commit
+  per item; the tree builds warning-free and all tests green after every commit.
+  Steps 1 and 2 were serialized (class S, both touch `walk_support`/`game.rs`).
+
+  **Perf (headless, measured on the executor machine):**
+  - Movement-sim stall budget (Step 1): max `update` frame **≤ 0.01 ms** across
+    ≥ 3 chunk-boundary crossings at walk (4 m/s driven), flight (20 m/s), and
+    shift-flight (200 m/s) from a cold cache — was **63–178 ms**. Never clamped
+    upward beyond `MAX_STEP_HEIGHT` per frame. Paced real-time shift-flight sim:
+    5 crossings, 12 resident chunks, max frame 0.10 ms (the drain/edit-replay/
+    insert path stays cheap while the worker produces). Shaft-descent and
+    walk-sim sims: no fall-through, rise ≤ one step.
+  - Worker benchmarks, **both ≤ 110 ms/chunk**: mesher **105.9 ms**
+    (`profile_worker_persistent_cache_vs_fresh`), voxel worker **16.6 ms**
+    (`profile_voxel_worker_generation`, owner seed 2644525440; the plan estimated
+    ~21 ms). Total generation CPU ~2x on a second core (recorded in TECHNICAL.md).
+  - Epsilon sweep (Step 2a): **pre-fix stuck at exactly {3, 63}** at dt=0.05 and
+    60 fps (scene validated — no failure at 4/64); **post-fix 0 stuck heights** at
+    both timesteps. Sheer-cliff invariant holds (never enters the cliff column,
+    never embedded, never reaches the top); beach climb-out still works.
+  - Real-terrain shoreline (Step 2c, seed 2644525440): with the epsilon fix
+    removed the test fails at **x=652.7** — exactly the plan's measured D2 freeze
+    point (feet 2.9999998); with the fix it climbs past x=653.5. The pocket walk
+    lands on the pocket floor (grounded, feet at the floor top) and walks out.
+
+  **Tests:** 130 baseline + 10 new = **140 passed, 2 ignored** (the mesher and the
+  new voxel-worker benchmark). Golden dry-chunk hashes unchanged; determinism
+  (`same_seed_produces_same_voxels`) green.
+
+  **Deviations / flags for the orchestrator and owner:**
+  - **Step 3 Java deletion is owner-gated** (README retains the Java implementation
+    for reference) — NOT done; flagged for owner sign-off. The Vertex-trim half
+    landed (dead `block_x/y/z` fields removed, stride 56 → 44, naga green).
+    `SPEC_SHEET.md` untouched (untracked; owner decides delete vs rewrite).
+  - **Step 4 render/streaming perf skipped** — gated on the H-task `--profile` GPU
+    measurement the executor cannot perform; no speculative optimization (risking
+    the thin mesher budget). Flagged for measurement and decision.
+  - **Step 2c "caves reachable on foot" not added** — the plan's own D3 establishes
+    the pocket is NOT connected to any cave (nearest natural cave cell 15.3 blocks
+    away), and a cave-entrance-on-foot test would depend on navigating
+    noise-determined entrances (fragile, unspecified). Cave existence is covered by
+    `cave_porosity_stays_in_range`; walking in a cave by
+    `walking_in_a_cave_rests_on_the_cave_floor`.
+  - **Never-embedded invariant wording** — the literal per-frame full-AABB check
+    false-positives on legitimate 1-block step climbs (the player's AABB edge
+    transiently clips the step's side cell before `walk_support` lifts them —
+    measured on real terrain at the shoreline and in the beach scenario). The
+    real-terrain step-climb tests use a robust center-core check
+    (`assert_core_not_embedded`: the player's center column feet-to-head must not be
+    solid), which catches the D2 embed class; the strong full-AABB check remains in
+    the synthetic scenario tests and the water-cliff test where no step climbs occur.
+  - **`world.bwv` is untracked** (the owner's live file); the owner's edit log is
+    embedded as a constant in the Step 2c tests so they are self-contained.
+  - **Light floor** — `FLOOR_LEVEL` = 1.5 (10% brightness), a starting point in the
+    plan's proposed 1..2 range. Naga validation green; the visual look (dim
+    silhouette, not pure black, not daylit) is an owner playtest gate — headless
+    cannot verify it. The owner tunes the exact value at playtest.
+  - Physics constants (`MAX_STEP_HEIGHT`, `WATER_STEP_HEIGHT`) unchanged;
+    `STEP_EPSILON` (1e-3) is a numerical tolerance, not a feel constant (DECISIONS
+    #20). No new dependencies (the voxel worker uses `std::thread` + `mpsc`, already
+    used by the mesher worker).

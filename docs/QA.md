@@ -11,10 +11,12 @@ cargo test --release    # must be all green
 ```
 
 - One test filter at a time for `--nocapture` runs (tooling constraint)
-- Perf ring benchmark (`profile_worker_persistent_cache_vs_fresh` in `voxel_mesh.rs`,
-  `#[ignore]`d — timing-sensitive under parallel load) run standalone:
-  `cargo test --release profile_worker -- --ignored --nocapture`; record in the
-  phase design doc and compare against `TECHNICAL.md` budgets
+- Two perf ring benchmarks, both `#[ignore]`d (timing-sensitive under parallel
+  load) — run each standalone and compare against `TECHNICAL.md` budgets:
+  - Mesher: `profile_worker_persistent_cache_vs_fresh` (`voxel_mesh.rs`) —
+    `cargo test --release profile_worker -- --ignored --nocapture`
+  - Voxel generation: `profile_voxel_worker_generation` (`voxel_stream.rs`) —
+    `cargo test --release profile_voxel_worker -- --ignored --nocapture`
 
 ## Test categories
 
@@ -57,6 +59,42 @@ Each item of the consolidation plan's §6 checklist maps to a named, green test:
    `sand_surface_carries_no_plants`, `ocean_floor_chunk_has_no_plants`,
    `dry_meadow_chunks_still_have_plants`
 10. **Golden drift** (0.2): `golden_chunk_hashes_guard_consolidation`
+
+## Master-plan scenario tests (Dec 2026)
+
+The master plan's playtest criteria and acceptance gates map to these named,
+green headless tests (the owner's GUI playtest remains the final gate):
+
+1. **Lag fixed — async voxel generation (Step 1):**
+   `movement_sim_stall_budget_is_met_at_all_three_speeds` (max update frame
+   ≤ 10 ms across ≥ 3 chunk-boundary crossings at walk/flight/shift-flight from a
+   cold cache; was 63–178 ms), `paced_flight_sim_keeps_frames_cheap_while_the_worker_inserts`
+   (real-time-paced: the drain/edit-replay/insert path stays cheap while the
+   worker produces), `walking_sim_never_falls_through_and_never_clamps_upward`,
+   `shaft_descent_from_cold_cache_never_clamps_to_the_surface` (foot-aware
+   fallback — no teleport to the surface), and
+   `an_edit_made_while_a_chunk_is_ungenerated_reaches_physics` (≤ 2-frame edit
+   window, edit made mid-generation).
+2. **Underground fixed — physics collision (Step 2a):**
+   `one_block_step_climbs_at_every_height` (epsilon sweep, heights −100..=100 at
+   both timesteps; pre-fix stuck at exactly {3, 63}, post-fix 0),
+   `a_deep_water_cliff_stays_unclimbable` (sheer-cliff invariant: never enters the
+   cliff column, never embedded, never reaches the top),
+   `player_never_embedded_in_physics_scenarios` (never-embedded invariant), and
+   `swimmer_climbs_out_onto_a_beach` (beach climb-out still works).
+3. **Real-terrain underground (Step 2c, owner seed 2644525440):**
+   `real_terrain_shoreline_step_climbs` (the owner's shoreline epsilon-stuck spot;
+   fails at x = 652.7 with the fix removed — the plan's measured D2 freeze point)
+   and `real_terrain_pocket_lands_on_floor` (walk into the dug pocket, land on the
+   floor, walk back out).
+4. **Caves visible — light floor (Step 2b):**
+   `combined_terrain_shadow_shader_is_valid_wgsl` (naga validation of the
+   `FLOOR_LEVEL` change). The visual result (dim silhouette, not pure black, and
+   not daylit) is an owner playtest gate — not headless-verifiable.
+5. **Worker perf ≤ 110 ms/chunk (both workers):**
+   `profile_worker_persistent_cache_vs_fresh` (mesher) and
+   `profile_voxel_worker_generation` (voxel worker), both `#[ignore]`d and run
+   standalone per the automated-gates note above.
 
 ## Manual playtest protocol (human gate)
 

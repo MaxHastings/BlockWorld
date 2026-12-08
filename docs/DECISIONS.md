@@ -111,3 +111,63 @@ below is recorded here and can be vetoed at any time.
     3×3 window is deferred until mesher optimization lands AND measured
     headroom exists against the 110 ms/chunk budget (recent sustained runs
     101.2–104.1 ms). See ADR #1 and the ARCHITECTURE invariants.
+
+## Master-plan decisions (Dec 2026)
+
+19. **Async voxel generation (MASTER_PLAN Step 1).** Voxel generation moved off
+    the main thread to a dedicated *duplicating* worker (`src/voxel_stream.rs`),
+    mirroring the mesher worker (`render/chunks.rs`) — one request in flight,
+    nearest-first over the radius-1 physics window, results drained with
+    `try_recv`, generation-guarded. It does NOT hand off from the mesher worker:
+    both call the same pure `generate_chunk`, so determinism and the golden
+    hashes are preserved. The worker generates CLEAN voxels; the main thread
+    replays the entire edit map at insert (`Terrain::insert_generated`) — no edit
+    versioning, idempotent, cheap. Generation CPU is now ~2x total: the second
+    core carries ~16.6 ms/chunk (measured, owner seed 2644525440) against the
+    mesher's ~105.9 ms — both under the 110 ms budget. `walk_support`'s
+    ungenerated-chunk fallback is foot-aware (never returns a support more than
+    one step above the feet), so a below-surface player steps up instead of being
+    clamped to the surface. This kills the measured 63–80 ms per-boundary-crossing
+    and 161–178 ms cold-spawn stalls (finding D1); the movement-sim proxy shows
+    ≤0.1 ms max update frame across ≥3 crossings at walk/flight/shift-flight.
+
+20. **Step-climb epsilon + lift-clearance collision model (MASTER_PLAN Step 2a).**
+    `STEP_EPSILON` = 1e-3, defined once in `terrain.rs` and shared by
+    `can_occupy` and `walk_support`. It widens the step limit so a 1-block step
+    climbs at every height even when the feet snap a hair below the true integer
+    (`(3.0+1.7)-1.7 = 2.9999998`) — fixing the epsilon-stuck bug at heights 3 and
+    63 (finding D2). `can_occupy` computes the candidate lift at the destination:
+    the **max support across all destination columns** (the AABB spans up to 2×2),
+    capped by the step limit so a tall column's over-limit top is never used — then
+    checks the destination body **at the lifted feet level** for solid intersection
+    and blocks if it intersects. This climbs 1-block steps everywhere, blocks entry
+    into a sheer cliff (the player stays in the water instead of being embedded),
+    and still climbs a 2-block beach. `MAX_STEP_HEIGHT` / `WATER_STEP_HEIGHT` are
+    unchanged — `STEP_EPSILON` is a numerical tolerance, not a feel constant. A
+    blanket epsilon alone was rejected: it makes the 4-block water cliff climbable
+    (the player escapes to the top).
+
+21. **Light-floor brightness constant (MASTER_PLAN Step 2b).** `FLOOR_LEVEL` in
+    `terrain.wgsl` sets a minimum light level for unlit cells:
+    `brightness = max(max(sky, block), FLOOR_LEVEL) / 15.0` (WGSL `max` is binary,
+    so nested). `FLOOR_LEVEL` = 1.5 → 10% brightness — a starting point within the
+    plan's proposed 1..2 range; the **product owner tunes the exact value at
+    playtest** (the visual look is an H-task gate, not headless-verifiable). Lit
+    cells are unaffected (max picks sky/block above the floor), so surface and
+    torch lighting are unchanged. This keeps caves dark but dimly visible as a
+    silhouette instead of pure black (finding D3).
+
+22. **Java implementation retention (MASTER_PLAN Step 3) — OWNER-GATED, PENDING.**
+    The pre-rebuild Java implementation (`src/Blockworld/`, `pom.xml`,
+    `run-blockworld.command`, `res/textures.png`) is inert (cargo never compiles
+    it) but the README documents it as retained-for-reference, so deletion needs
+    owner sign-off. **Not deleted in this pass** — flagged for the owner. The dead
+    `Vertex` `block_x/y/z` fields (12 wasted bytes/vertex, 21% of the old 56-byte
+    stride, never read) WERE removed (Step 3, Vertex-trim half; stride now 44).
+    `SPEC_SHEET.md` (untracked, describes a non-existent architecture) is
+    untouched — the owner decides delete vs rewrite.
+
+23. **Render/streaming perf (MASTER_PLAN Step 4) — DEFERRED, gated.** Step 4 is
+    gated on an H-task `--profile` GPU-frame measurement the executor cannot
+    perform headlessly. Not started (no speculative optimization — risking the thin
+    mesher budget). Flagged for the orchestrator/owner to measure and decide.

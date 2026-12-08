@@ -25,6 +25,7 @@ src/
   terrain/mesh.rs    Vertex/ChunkMesh, tree + plant geometry helpers
   terrain/blocks.rs  chunk coordinate helpers
   terrain/material.rs Material enum + BlockClass registry (face/wind/alpha/shadow)
+  voxel_stream.rs    async voxel-generation worker for the physics window
   viewpoint.rs       save/load camera+scene files
   world.rs           persisted seed + edit log (save on quit, load on start)
 ```
@@ -36,6 +37,16 @@ src/
   `Terrain` cache; `edits_near` re-applies boundary edits; mesh-time light over
   the five-chunk window) → `ChunkMesh` (opaque/cutout terrain, water, and plant
   buffers) → GPU buffers
+- **Physics voxel window (async, `voxel_stream.rs`):** `Game::update` no longer
+  generates the radius-1 window synchronously (that was the 63–80 ms
+  per-boundary-crossing / 161–178 ms cold-spawn stall). It requests the nearest
+  missing chunk from a dedicated voxel worker; the worker generates one chunk at
+  a time (nearest-first) via the same pure `generate_chunk` the mesher uses, and
+  the main thread drains results with `try_recv`, replaying the whole edit map at
+  insert (`insert_generated`). Physics falls back to the heightmap for chunks not
+  yet generated — `is_solid` reports solid below the surface, and `walk_support`
+  is foot-aware (never lifts more than one step) — so the worker never stalls the
+  main thread and a below-surface player steps up instead of teleporting.
 - **Editing:** raycast (face normal from the crossed axis) → `set_voxel` → mark
   chunk + boundary-neighbour chunks dirty → worker remeshes (dirty-first
   scheduling within view radius); breaking a block spawns particles lit from
@@ -103,3 +114,12 @@ distribution, held-icon bounds).
 - [ADR #2 — Edit-log persistence format](adr/0002-edit-log-persistence.md)
 
 Template: `docs/adr/TEMPLATE.md`.
+
+## Change log
+
+- Dec 2026 (MASTER_PLAN Step 1): module map gains `voxel_stream.rs`; the data
+  flow gains the async physics voxel window (dedicated generation worker, edit
+  replay at insert, heightmap fallbacks with a foot-aware `walk_support`). The
+  synchronous `ensure_area_around` generation in `Game::update` is gone. Vertex
+  lost its dead `block_x/y/z` fields (Step 3, stride 56 → 44). See DECISIONS
+  #19-#23.
