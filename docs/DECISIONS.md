@@ -293,6 +293,43 @@ below is recorded here and can be vetoed at any time.
     carries NO failing check for this target (the concession never leaves a
     failing automated check in the tree).
 
+    **Amendment (2026-12-08, orchestrator + re-tune agent — the concession is
+    RESCINDED).** The "ladder exhausted" premise recorded above is FALSE. The
+    entry is kept unaltered as the record of what was decided then; this
+    amendment is the correction, itemized per the post-mortem honesty rule.
+    The implementation critic's handover pass (design-doc FINDING 1) re-measured
+    the §3.3 rungs the S3 ladder never tried (owner window, SURFACE definition —
+    the definition the probe's --gate-reachability gate uses; FINDING 3's
+    definition mix is resolved by citing the surface definition throughout):
+    breach 16 → 13.91%; breach 20 → 18.88% PASS; breach 24 → 19.10% PASS —
+    with entrance density under the cap, depth-8 ≥ 16% PASS, porosity inside
+    the 4–8% band, and BETTER entrance quality than breach 12 (mean component
+    28,390 → 33,947 cells; entrances into ≥ 100-cell comps 94.0% → 95.4%;
+    mean depth 28.1 → 34.3). The re-tune ADOPTED breach 20: it meets the
+    ≥ 15% target with margin (18.88%), is the minimal deviation from the S3
+    value, and improves cave quality; breach 24 was not chosen (larger
+    deviation, no gate-side benefit — the target is met either way). The
+    re-tune's own measurement at breach 20 (commit `398aa1c`; all gates green,
+    probe exit 0 on all three windows): owner-window reachability 18.88%,
+    seed 42 21.89%, seed 987654 35.96% — all ≥ 15% PASS; entrance band
+    two-sided gates exit 0 (owner 283 entrances / 0.768%, seed 42 352 /
+    0.955%, 987654 347 / 0.941%; cap 1.562% under, floors met);
+    seamlessness gates exit 0; pockets 0.19–0.31% (≤ 5%); depth-8 columns
+    16.4% (≥ 16% owner window); porosity 7.62% crust / 7.48% surface (owner
+    window, inside 4–8%). Consequences: (1) the concession is RESCINDED — the
+    S6 owner-playtest list item (7) ("accept 13.83% or reject") is withdrawn
+    as a concession; entrance frequency at the breach-20 density remains an
+    itemized owner playtest item; (2) the probe's reachability check is
+    RESTORED as a real gate — a loud assertion, never downgraded again (the
+    §7.2 accept-path downgrade "the probe check stays, downgraded to report"
+    applies only to a concession that stands, and this one does not);
+    (3) the structural-cause claim above ("~43.6% of cave air in components
+    with no cell at depth ≤ 12") is accurate AT breach ≤ 12 only and was
+    never a proof of unreachability at deeper rungs — critic FINDING 1 says
+    exactly that. The owner may still reject the re-tuned constants at
+    playtest (owner-tunable; a rejection reverts or re-tunes per the standing
+    mechanics).
+
 32. **Golden chunk hashes re-pointed a third time, at the breach-depth re-tune
     (CAVE_BREACH_DEPTH 12 → 20), under the #29/#30 sequence (spec §7.5).** The
     reachability re-tune adopts `CAVE_BREACH_DEPTH` 20 — a §3.3 tuning rung the

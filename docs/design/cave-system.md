@@ -1742,3 +1742,22 @@ measured 0) — corrected (§1.2).
   GOLDEN (§7.5, in-commit): DECISIONS #32 — (0, 1) `0x5e861d06efeb924a` →
   `0xc46c4442b2121c66`, (1, 1) `0xb5debfd430359667` → `0xbd01ba06c7953b57`.
   Automated gates green at this commit — pending owner verification.
+- 2026-12-08 (re-tune agent, concession rescission + reachability-gate
+  restoration): DECISIONS #31 amended — the concession is RESCINDED (the
+  "ladder exhausted" premise was false; the critic measured the untried §3.3
+  rungs 16/20/24; breach 20 adopted: meets ≥ 15% with margin, minimal
+  deviation, quality improves). The probe's reachability check is RESTORED as
+  a real gate per the spec's gate discipline: the report annotation no longer
+  says "report-only here" (it cites the `--gate-reachability` gate and the
+  restoration), the header documents that a real gate is never downgraded to
+  report-only again, and the gate passed on all three windows at breach 20
+  (18.88% / 21.89% / 35.96%, exit 0). The §7.2 accept-path downgrade ("the
+  probe check stays, downgraded to report") applies only to a concession that
+  stands — this one does not. The S6 owner-playtest item (7) (accept 13.83%
+  or reject) is withdrawn as a concession; entrance frequency at the breach-20
+  density remains an itemized owner item. The #31 original entry is kept
+  unaltered (post-mortem honesty rule: the correction is itemized, not
+  buried). The probe's ravine-detection comment is refreshed (shafts ≤ 21 deep
+  at breach 20 + surface; detection re-verified unchanged: 5/32 regions,
+  gates (a)+(b) PASS, exit 0). CI re-run green at this commit — see the suite
+  count in the commit.

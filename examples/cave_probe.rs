@@ -16,7 +16,10 @@
 //!                     on BOTH sides: undershoot (sealed again) and overshoot
 //!                     (Swiss-cheese surface).
 //!   --gate-reachability  surface-definition cave cells reachable from open
-//!                     sky >= 15% (S3 gate, §7.2/§8).
+//!                     sky >= 15% (S3 gate, §7.2/§8). RESTORED as a real gate
+//!                     after the DECISIONS #31 concession was rescinded at
+//!                     breach 20 (owner window 18.88% surface def.); a real
+//!                     gate is never downgraded to report-only again.
 //!   --ravines N         S5 ravine sampling: sample N 8x8-chunk regions
 //!                     (deterministic offsets from the world origin), detect
 //!                     ravine cuts (wide contiguous surface breaches), and
@@ -68,8 +71,9 @@ const ENTRANCE_REGION_CHUNKS: i32 = 4;
 const ENTRANCE_CAP_COLUMNS: usize = 64;
 const ENTRANCE_FLOOR_FRACTION: f64 = 0.60;
 
-// §7.2 acceptance targets (report-only annotations; the entrance band is the
-// gated pair via --gate-entrances).
+// §7.2 acceptance targets (report-only annotations by default; the entrance
+// band is gated via --gate-entrances and reachability via --gate-reachability
+// — restored as a real gate, DECISIONS #31 amendment).
 const TARGET_REACHABILITY_PCT: f64 = 15.0;
 const TARGET_POCKET_FRACTION_PCT: f64 = 5.0;
 const TARGET_SHALLOW8_PCT: f64 = 16.0;
@@ -857,7 +861,7 @@ fn main() {
         };
         println!("SURFACE INTEGRATION [{}]:", def.name());
         println!(
-            "  cave cells reachable from open sky: {sky_reached_caves} ({reach_pct:.2}%) — target >= {TARGET_REACHABILITY_PCT}% [{reach_mark}, S3 gate, report-only here]",
+            "  cave cells reachable from open sky: {sky_reached_caves} ({reach_pct:.2}%) — target >= {TARGET_REACHABILITY_PCT}% [{reach_mark}, S3 gate via --gate-reachability; restored as a real gate, DECISIONS #31 amendment]",
         );
         println!("  cave cells directly touching sky: {entrance_cells}");
         if gate_reachability && def == CaveDef::Surface && reach_pct < TARGET_REACHABILITY_PCT {
@@ -1434,8 +1438,8 @@ fn main() {
                         continue;
                     }
                     // Run criterion: a contiguous air run >= 40 cells down from
-                    // the surface. Entrance shafts are <= 13 deep (breach depth
-                    // 12 + surface); ravines cut 40-80 (RAVINE_DEPTH_LO..=HI).
+                    // the surface. Entrance shafts are <= 21 deep (breach depth
+                    // 20 + surface); ravines cut 40-80 (RAVINE_DEPTH_LO..=HI).
                     // Combined with the neighbour criterion this excludes
                     // cross-border entrance clusters and openings over deep
                     // caves (a false positive would need a >= 40-cell contiguous
