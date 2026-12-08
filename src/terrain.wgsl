@@ -3,6 +3,15 @@
 @group(0) @binding(3) var shadow_maps: texture_depth_2d_array;
 @group(0) @binding(4) var shadow_sampler: sampler_comparison;
 
+// Minimum light level a cell is rendered at (master plan Step 2b / finding D3).
+// Light 0 used to give brightness 0 -> pure black, so caves were literally
+// invisible (the phase-4 intent: "pitch-black caves without torches are
+// unplayable"). This floor keeps unlit caves dark but dimly visible as a
+// silhouette. It is a light-level constant (0..15 scale): FLOOR_LEVEL / 15 is
+// the brightness floor (1.5 -> 10%). A starting point within the plan's
+// proposed 1..2 range; the product owner tunes the exact value at playtest.
+const FLOOR_LEVEL: f32 = 1.5;
+
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -177,7 +186,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
     let sky = f32(input.light >> 4);
     let block = f32(input.light & 0xFu);
-    let brightness = max(sky, block) / 15.0;
+    // FLOOR_LEVEL keeps unlit cells (light 0) a dim silhouette instead of pure
+    // black; lit cells are unaffected (max picks sky/block when above the floor).
+    let brightness = max(max(sky, block), FLOOR_LEVEL) / 15.0;
     let ao_brightness = 1.0 - (3.0 - input.ao) / 6.0;
     let lit = albedo * ao_brightness * (uniforms.ambient.rgb + sun + moon) * brightness;
     let view_direction = normalize(input.relative_position);
