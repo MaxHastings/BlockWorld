@@ -100,6 +100,9 @@ tasks.
 - `cargo build --release` with zero warnings from our crates
 - `cargo test --release` all green
 - perf measured against the budgets in `TECHNICAL.md`, numbers recorded
+- verification floor per `docs/QA.md` (M4): feature→test mapping with countable
+  seams exists before the cycle starts; full-domain invariant sweeps; ≥1
+  real-owner-world scenario per pillar
 - a real playtest by the product owner (no phase or slice is "done" from the
   terminal alone)
 - docs updated to match reality
@@ -147,3 +150,6 @@ tasks.
   #25–#26). This change-log section is created per the doc-convention rule
   above; PROCESS.md itself carries no `Status:` line (flagged, not silently
   fixed).
+- Dec 2026 (post-mortem M4): the DoD gains the verification floor —
+  feature→test mapping with countable draw seams before a cycle starts,
+  full-domain invariant sweeps, ≥1 real-owner-world scenario per pillar (QA.md).

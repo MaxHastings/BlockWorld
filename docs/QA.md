@@ -41,6 +41,29 @@ this checklist:
 "Done" for any slice or phase requires a recorded owner playtest in
 `docs/OWNER_FEEDBACK.md`: date, build/commit, verdict, defects.
 
+## Verification floor (required before every handover and at cycle start, M4)
+
+- **(a) Feature→test mapping with countable seams.** Every feature PRODUCT.md
+  claims maps to a named test. For rendering features the seam must be a
+  countable draw vertex/line count or a draw-prep assertion — **naga syntax
+  validity does NOT prove a feature renders** (post-mortem F6: the phantom
+  highlight passed every gate with zero draw code).
+- **(b) Full-domain invariant sweeps.** Every numeric physics/collision rule
+  gets an invariant sweep over its FULL domain — e.g. all heights −100..=100 at
+  both timesteps, not lucky samples (post-mortem F5: the stuck set {3, 63}
+  slipped past tests using heights 10–14).
+- **(c) Real-owner-world scenarios.** At least one scenario per product pillar
+  runs against a REAL generated world — the owner's seed 2644525440 + edit log
+  counts (the master-plan Step 2c pattern).
+- **(d) Checklist coverage.** Every manual playtest checklist item maps to a
+  named test or is explicitly marked owner-only.
+
+The feature→test mapping must exist **before a cycle starts**, not be invented
+at handover. Compliance (mechanical): the QA.md scenario tables are diffed
+against PRODUCT.md's feature list — every feature must appear with a test name
+or an owner-only flag; this check is proven to catch the phantom class (it is
+how N3 was found).
+
 ## Test categories
 
 | Category | What it protects | Examples |
