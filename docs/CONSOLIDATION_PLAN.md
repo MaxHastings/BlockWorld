@@ -767,3 +767,13 @@ alpha, whether mountains-at-55.7% is too dominant.
   re-measured over 360k columns (−300..300): 25.97% below Y 0 (GEN_NOTES logged
   ~26.5% over its own sample window). Cave porosity over chunks (0..2)²: 7.83%
   (§2 logged ~7.9%). No behavior changes; docs-only commit.
+- Dec 2026 (Steps 2 and 5 re-measures, recorded together): after Steps 2.1–2.4
+  (sea-level surface rules, tree/beach exclusion, voxel-gated vegetation,
+  histogram probes) the worker benchmark read 107.8 ms/chunk persistent — within
+  the 110 ms budget (also recorded in the phase-3 doc). Steps 3–4 touch no
+  generation/meshing, so no re-measure was due. After Step 5 (break particles
+  lit via a one-shot `light_probe` — mesher unchanged; torch-border light test),
+  two sustained runs read 101.2 / 104.1 ms/chunk persistent and 231.2 / 234.1
+  ms/chunk fresh-per-request; ratio 2.25–2.28×. Budget 110 ms, margin ~5.9–8.8 ms.
+  Golden dry-chunk hashes unchanged through Steps 1–5 (guard test green in every
+  full-suite run). Test suite: 116 passed, 0 failed, 1 ignored.
