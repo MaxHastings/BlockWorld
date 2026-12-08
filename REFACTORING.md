@@ -1,5 +1,8 @@
 # Refactoring plan
 
+Status: HISTORICAL (pre-rebuild) — retained as a reference; the refactor it
+describes is complete and superseded by the consolidated build.
+
 ## Review
 
 The active game is the Rust implementation. The Java sources are retained as a reference and are outside this plan. The Rust game was small, but three concerns were tangled:

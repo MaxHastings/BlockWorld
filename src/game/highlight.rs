@@ -36,11 +36,11 @@ mod tests {
     fn test_highlight_update() {
         let mut highlight = BlockHighlight::new();
         assert!(!highlight.active);
-        
+
         highlight.update(Some((Vec3::new(5.0, 10.0, 3.0), Vec3::Y)));
         assert!(highlight.active);
         assert_eq!(highlight.position, Vec3::new(5.0, 10.0, 3.0));
-        
+
         highlight.update(None);
         assert!(!highlight.active);
     }

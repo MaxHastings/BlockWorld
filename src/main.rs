@@ -2,8 +2,10 @@ mod game;
 mod render;
 mod terrain;
 mod viewpoint;
+mod voxel_stream;
+mod world;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -15,6 +17,7 @@ use winit::event::{DeviceEvent, ElementState, Event, MouseButton, WindowEvent};
 use winit::event_loop::{ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Fullscreen, Window};
+use world::World;
 
 fn main() {
     if let Err(error) = run() {
@@ -52,13 +55,31 @@ fn run() -> Result<(), String> {
     let viewpoint_path = viewpoint
         .clone()
         .unwrap_or_else(|| PathBuf::from("viewpoint.bwv"));
-    let mut game = seed.map_or_else(Game::new, Game::with_seed);
-    if let Some(path) = &viewpoint {
-        if path.exists() {
-            Viewpoint::load(path)?.apply(&mut game, seed);
-        } else {
+    let startup_viewpoint = match viewpoint {
+        Some(path) if path.exists() => Some(Viewpoint::load(&path)?),
+        Some(path) => {
             eprintln!("New viewpoint file: {} (press F5 to save)", path.display());
+            None
         }
+        None => None,
+    };
+    let world_path = PathBuf::from("world.bwv");
+    let saved_world = World::load_for_seed(&world_path, seed)?;
+    let initial_seed = saved_world
+        .as_ref()
+        .map(|world| world.seed)
+        .or(seed)
+        .or_else(|| {
+            startup_viewpoint
+                .as_ref()
+                .map(|view| view.target_seed(None))
+        });
+    let mut game = initial_seed.map_or_else(Game::new, Game::with_seed);
+    if let Some(world) = saved_world {
+        game.restore_world(world.seed, world.edits);
+    }
+    if let Some(view) = startup_viewpoint {
+        apply_viewpoint(&mut game, view, seed, &world_path)?;
     }
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     let mut attributes = Window::default_attributes()
@@ -79,6 +100,7 @@ fn run() -> Result<(), String> {
     let mut last_frame = Instant::now();
     let mut last_title = Instant::now();
     let mut frames = 0_u32;
+    let mut saved_on_close = false;
 
     #[allow(deprecated)]
     event_loop
@@ -93,7 +115,12 @@ fn run() -> Result<(), String> {
                 }
                 Event::WindowEvent { event, window_id } if window_id == window.id() => {
                     match event {
-                        WindowEvent::CloseRequested => event_loop.exit(),
+                        WindowEvent::CloseRequested => {
+                            if save_world(&game, &world_path) {
+                                saved_on_close = true;
+                                event_loop.exit();
+                            }
+                        }
                         WindowEvent::Focused(is_focused) => {
                             focused = is_focused;
                             if focused {
@@ -107,7 +134,11 @@ fn run() -> Result<(), String> {
                             if let PhysicalKey::Code(key) = event.physical_key {
                                 if event.state == ElementState::Pressed {
                                     if key == KeyCode::Escape {
-                                        event_loop.exit();
+                                        if !event.repeat && save_world(&game, &world_path) {
+                                            saved_on_close = true;
+                                            event_loop.exit();
+                                        }
+                                        return;
                                     }
                                     if !event.repeat {
                                         match key {
@@ -125,11 +156,24 @@ fn run() -> Result<(), String> {
                                             }
                                             KeyCode::F9 => {
                                                 if let Err(error) = Viewpoint::load(&viewpoint_path)
-                                                    .map(|viewpoint| {
-                                                        viewpoint.apply(&mut game, seed)
+                                                    .and_then(|view| {
+                                                        apply_viewpoint(
+                                                            &mut game,
+                                                            view,
+                                                            seed,
+                                                            &world_path,
+                                                        )
                                                     })
                                                 {
                                                     eprintln!("{error}");
+                                                }
+                                            }
+                                            KeyCode::KeyR => {
+                                                match World::from_game(&game)
+                                                    .save_backup(&world_path)
+                                                {
+                                                    Ok(()) => game.key_pressed(key),
+                                                    Err(error) => eprintln!("{error}"),
                                                 }
                                             }
                                             _ => game.key_pressed(key),
@@ -151,11 +195,26 @@ fn run() -> Result<(), String> {
                                             let by = block_pos.y as i32;
                                             let bz = block_pos.z as i32;
 
-                                            // Remove the voxel (set to air)
-                                            use crate::terrain::voxels::AIR;
-                                            game.terrain.set_voxel(bx, by, bz, AIR);
+                                            // Remove the voxel, except the unbreakable bedrock floor.
+                                            use crate::terrain::voxels::{is_bedrock, AIR};
+                                            let current = game.terrain.voxel_at(bx, by, bz);
+                                            if !is_bedrock(current) {
+                                                game.terrain.set_voxel(bx, by, bz, AIR);
+                                                // Light the particles from the voxel light field at
+                                                // the break position: dark underground, full at the
+                                                // surface, lit near a torch (Step 5.1 / finding d).
+                                                let light =
+                                                    game.terrain.light_probe(bx, by, bz) as u32;
+                                                renderer.spawn_break_particles(
+                                                    bx,
+                                                    by,
+                                                    bz,
+                                                    current as u32,
+                                                    light,
+                                                );
 
-                                            mark_edited_chunks(&mut renderer, bx, bz);
+                                                renderer.mark_block_edited(bx, bz);
+                                            }
                                         }
                                     }
                                     MouseButton::Right => {
@@ -165,10 +224,18 @@ fn run() -> Result<(), String> {
                                             let by = (block_pos.y + normal.y) as i32;
                                             let bz = (block_pos.z + normal.z) as i32;
 
-                                            // Place block with selected material
-                                            game.terrain.set_voxel(bx, by, bz, game.selected_material as u8);
+                                            // Skip bedrock targets and the player's own column
+                                            // so placement cannot overwrite the floor or entomb.
+                                            if game.can_place_at(bx, by, bz) {
+                                                game.terrain.set_voxel(
+                                                    bx,
+                                                    by,
+                                                    bz,
+                                                    game.selected_material as u8,
+                                                );
 
-                                            mark_edited_chunks(&mut renderer, bx, bz);
+                                                renderer.mark_block_edited(bx, bz);
+                                            }
                                         }
                                     }
                                     _ => {}
@@ -180,11 +247,11 @@ fn run() -> Result<(), String> {
                             let dt = now.duration_since(last_frame).as_secs_f32();
                             last_frame = now;
                             game.update(dt);
-                            
+
                             // Update block highlight based on raycast
                             let hit = game.raycast(5.0);
                             game.highlight.update(hit);
-                            
+
                             renderer.update_chunks(&game.terrain, game.position.x, game.position.z);
                             match renderer.draw(&game) {
                                 Ok(()) => {}
@@ -224,30 +291,40 @@ fn run() -> Result<(), String> {
                     }
                 }
                 Event::AboutToWait => window.request_redraw(),
+                Event::LoopExiting if !saved_on_close => {
+                    save_world(&game, &world_path);
+                }
                 _ => {}
             }
         })
         .map_err(|e| e.to_string())
 }
 
-/// Mark the edited chunk dirty, plus any neighbour whose culled border faces
-/// change when the edit sits on a chunk boundary.
-fn mark_edited_chunks(renderer: &mut Renderer, bx: i32, bz: i32) {
-    let (cx, cz) = crate::terrain::blocks::world_to_chunk_public(bx, bz);
-    renderer.mark_chunk_dirty(cx, cz);
-    let local_x = bx.rem_euclid(crate::terrain::CHUNK_SIZE);
-    let local_z = bz.rem_euclid(crate::terrain::CHUNK_SIZE);
-    if local_x == 0 {
-        renderer.mark_chunk_dirty(cx - 1, cz);
+fn apply_viewpoint(
+    game: &mut Game,
+    viewpoint: Viewpoint,
+    seed_override: Option<u32>,
+    path: &Path,
+) -> Result<(), String> {
+    if viewpoint.target_seed(seed_override) != game.terrain.seed() {
+        World::from_game(game).save_backup(path)?;
     }
-    if local_x == crate::terrain::CHUNK_SIZE - 1 {
-        renderer.mark_chunk_dirty(cx + 1, cz);
-    }
-    if local_z == 0 {
-        renderer.mark_chunk_dirty(cx, cz - 1);
-    }
-    if local_z == crate::terrain::CHUNK_SIZE - 1 {
-        renderer.mark_chunk_dirty(cx, cz + 1);
+    viewpoint.apply(game, seed_override);
+    Ok(())
+}
+
+fn save_world(game: &Game, path: &Path) -> bool {
+    // Each seed switch already saved the displaced world. Rotating the older
+    // primary here could overwrite the most recent live backup.
+    match World::from_game(game).save(path) {
+        Ok(()) => {
+            eprintln!("Saved world to {}", path.display());
+            true
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            false
+        }
     }
 }
 

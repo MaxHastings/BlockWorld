@@ -3,11 +3,22 @@
 @group(0) @binding(3) var shadow_maps: texture_depth_2d_array;
 @group(0) @binding(4) var shadow_sampler: sampler_comparison;
 
+// Minimum light level a cell is rendered at (master plan Step 2b / finding D3).
+// Light 0 used to give brightness 0 -> pure black, so caves were literally
+// invisible (the phase-4 intent: "pitch-black caves without torches are
+// unplayable"). This floor keeps unlit caves dark but dimly visible as a
+// silhouette. It is a light-level constant (0..15 scale): FLOOR_LEVEL / 15 is
+// the brightness floor (1.5 -> 10%). A starting point within the plan's
+// proposed 1..2 range; the product owner tunes the exact value at playtest.
+const FLOOR_LEVEL: f32 = 1.5;
+
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) material: u32,
+    @location(4) light: u32,
+    @location(5) ao: f32,
 };
 
 struct VertexOutput {
@@ -16,6 +27,8 @@ struct VertexOutput {
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) @interpolate(flat) material: u32,
+    @location(4) @interpolate(flat) light: u32,
+    @location(5) ao: f32,
 };
 
 struct ShadowVertexOutput {
@@ -44,6 +57,8 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     output.normal = input.normal;
     output.uv = input.uv;
     output.material = input.material;
+    output.light = input.light;
+    output.ao = input.ao;
     return output;
 }
 
@@ -169,9 +184,68 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         // Spruce leaves are grayscale so they can take on foliage color.
         albedo *= vec3<f32>(0.43, 0.95, 0.42);
     }
-    let lit = albedo * (uniforms.ambient.rgb + sun + moon);
+    let sky = f32(input.light >> 4);
+    let block = f32(input.light & 0xFu);
+    // FLOOR_LEVEL keeps unlit cells (light 0) a dim silhouette instead of pure
+    // black; lit cells are unaffected (max picks sky/block when above the floor).
+    let brightness = max(max(sky, block), FLOOR_LEVEL) / 15.0;
+    let ao_brightness = 1.0 - (3.0 - input.ao) / 6.0;
+    let lit = albedo * ao_brightness * (uniforms.ambient.rgb + sun + moon) * brightness;
     let view_direction = normalize(input.relative_position);
-    let fog = sky_color(view_direction);
-    let visibility = 1.0 - smoothstep(260.0, 430.0, distance);
-    return vec4<f32>(mix(fog, lit, visibility), texel.a);
+    var fog = sky_color(view_direction);
+    var visibility = 1.0 - smoothstep(260.0, 430.0, distance);
+    if uniforms.camera_in_water.w > 0.5 {
+        fog = vec3<f32>(0.04, 0.16, 0.30);
+        visibility = min(visibility, 1.0 - smoothstep(6.0, 34.0, distance));
+    }
+    // Liquid blocks render translucent; the water pipeline blends them.
+    var alpha = texel.a;
+    if MATERIAL_PROPERTIES[input.material].w != 0u {
+        alpha = 0.72;
+    }
+    return vec4<f32>(mix(fog, lit, visibility), alpha);
+}
+
+struct HeldOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) @interpolate(flat) normal: vec3<f32>,
+    @location(2) @interpolate(flat) material: u32,
+};
+
+@vertex
+fn vs_held(input: VertexInput) -> HeldOutput {
+    var output: HeldOutput;
+    output.clip_position = vec4<f32>(input.position, 1.0);
+    output.uv = input.uv;
+    output.normal = input.normal;
+    output.material = input.material;
+    return output;
+}
+
+@fragment
+fn fs_held(input: HeldOutput) -> @location(0) vec4<f32> {
+    let texel = surface_texel(input.uv, input.material);
+    let shade = 0.55 + 0.45 * max(dot(input.normal, vec3<f32>(0.4, 0.8, 0.45)), 0.0);
+    return vec4<f32>(texel.rgb * shade, 1.0);
+}
+
+// Targeted-block highlight: a world-space wireframe outline (consolidation
+// Step 4 / finding N3). Drawn as a line list with a solid dark color, depth
+// tested but not depth-writing, and excluded from the shadow pass.
+struct HighlightOutput {
+    @builtin(position) clip_position: vec4<f32>,
+};
+
+@vertex
+fn vs_highlight(input: VertexInput) -> HighlightOutput {
+    var output: HighlightOutput;
+    let position = input.position - uniforms.camera_position.xyz;
+    output.clip_position = uniforms.view_projection * vec4<f32>(position, 1.0);
+    return output;
+}
+
+@fragment
+fn fs_highlight() -> @location(0) vec4<f32> {
+    return vec4<f32>(0.02, 0.02, 0.02, 1.0);
 }

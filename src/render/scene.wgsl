@@ -13,6 +13,7 @@ struct Uniforms {
     shadow_scale: array<vec4<f32>, 2>,
     shadow_params: vec4<f32>,
     shadow_fade: vec4<f32>,
+    camera_in_water: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;

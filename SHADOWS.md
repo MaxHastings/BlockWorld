@@ -1,5 +1,9 @@
 # Rendering stability
 
+Status: HISTORICAL (pre-rebuild) — the shadow numbers below were re-verified
+against `src/render/shadows.rs` during consolidation and still match (near
+split 40 + blend half-width 8 = 32..48; far 160).
+
 ## Directional shadows
 
 The renderer draws terrain and tree geometry into two 2048 by 2048 depth-map

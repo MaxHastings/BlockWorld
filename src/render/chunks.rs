@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Instant;
@@ -9,6 +9,7 @@ use glam::Vec3;
 use super::geometry::Bounds;
 use super::geometry::Mesh;
 
+use crate::terrain::blocks::world_to_chunk_public;
 use crate::terrain::mesh::{ChunkMesh, Vertex};
 use crate::terrain::voxel_mesh::build_chunk_mesh;
 use crate::terrain::{Terrain, CHUNK_SIZE, VIEW_RADIUS};
@@ -16,15 +17,16 @@ use crate::terrain::{Terrain, CHUNK_SIZE, VIEW_RADIUS};
 struct Chunk {
     surface: Mesh,
     plants: Option<Mesh>,
+    water: Option<Mesh>,
 }
 
 pub struct ChunkCache {
     generation: u64,
     chunks: HashMap<(i32, i32), Chunk>,
-    dirty_chunks: std::collections::HashSet<(i32, i32)>,
+    dirty_chunks: HashSet<(i32, i32)>,
     requests: Sender<BuildRequest>,
     results: Receiver<BuildResult>,
-    worker_busy: bool,
+    in_flight: Option<(i32, i32)>,
     profile: bool,
 }
 
@@ -87,10 +89,10 @@ impl ChunkCache {
         Ok(Self {
             generation: 0,
             chunks: HashMap::new(),
-            dirty_chunks: std::collections::HashSet::new(),
+            dirty_chunks: HashSet::new(),
             requests,
             results,
-            worker_busy: false,
+            in_flight: None,
             profile,
         })
     }
@@ -101,9 +103,19 @@ impl ChunkCache {
             .flat_map(|chunk| std::iter::once(&chunk.surface).chain(chunk.plants.iter()))
     }
 
-    /// Mark a chunk as dirty (needs rebuild).
-    pub fn mark_dirty(&mut self, chunk_x: i32, chunk_z: i32) {
-        self.dirty_chunks.insert((chunk_x, chunk_z));
+    /// Translucent water buffers, drawn after opaque terrain.
+    pub(super) fn water_meshes(&self) -> impl Iterator<Item = &Mesh> {
+        self.chunks
+            .values()
+            .filter_map(|chunk| chunk.water.as_ref())
+    }
+
+    pub fn mark_block_edited(&mut self, x: i32, z: i32) {
+        for coordinate in affected_chunks(x, z) {
+            if self.chunks.contains_key(&coordinate) || self.in_flight == Some(coordinate) {
+                self.dirty_chunks.insert(coordinate);
+            }
+        }
     }
 
     /// Largest conservative horizontal disk with no holes in chunk residency.
@@ -115,6 +127,7 @@ impl ChunkCache {
     pub fn update(&mut self, device: &wgpu::Device, terrain: &Terrain, x: f32, z: f32) {
         if self.generation != terrain.generation() {
             self.chunks.clear();
+            self.dirty_chunks.clear();
             self.generation = terrain.generation();
         }
 
@@ -123,25 +136,30 @@ impl ChunkCache {
             .retain(|&coordinate, _| within_radius(coordinate, center, VIEW_RADIUS + 1));
 
         while let Ok(result) = self.results.try_recv() {
-            self.worker_busy = false;
-            if result_is_current(&result, self.generation, center) {
+            self.in_flight = None;
+            if result_is_current(&result, self.generation, center, &self.dirty_chunks) {
                 self.upload(device, result);
             }
         }
 
+        self.dirty_chunks.retain(|&coordinate| {
+            self.in_flight == Some(coordinate) || within_radius(coordinate, center, VIEW_RADIUS + 1)
+        });
+
         // One request at a time avoids a queue of chunks for positions left behind.
-        if !self.worker_busy {
-            // First, check for dirty chunks that need rebuilding
-            let dirty_coordinate = self.dirty_chunks.iter()
-                .find(|&&coord| within_radius(coord, center, VIEW_RADIUS + 1))
-                .copied();
-            
+        if self.in_flight.is_none() {
+            let dirty_coordinate = self
+                .dirty_chunks
+                .iter()
+                .copied()
+                .min_by_key(|&coordinate| (distance_squared(coordinate, center), coordinate));
+
             let coordinate = dirty_coordinate.or_else(|| {
                 nearest_missing(center, VIEW_RADIUS, |coordinate| {
                     self.chunks.contains_key(&coordinate)
                 })
             });
-            
+
             if let Some(coordinate) = coordinate {
                 self.dirty_chunks.remove(&coordinate);
                 let request = BuildRequest {
@@ -151,7 +169,7 @@ impl ChunkCache {
                     edits: terrain.edits_near(coordinate.0, coordinate.1, 1),
                 };
                 self.requests.send(request).expect("terrain mesher stopped");
-                self.worker_busy = true;
+                self.in_flight = Some(coordinate);
             }
         }
     }
@@ -161,12 +179,21 @@ impl ChunkCache {
         let build_ms = result.build_ms;
         let coordinate = result.coordinate;
         let bytes =
-            (result.mesh.terrain.len() + result.mesh.plants.len()) * std::mem::size_of::<Vertex>();
+            (result.mesh.terrain.len() + result.mesh.plants.len() + result.mesh.water.len())
+                * std::mem::size_of::<Vertex>();
         let surface = Mesh::upload(device, &result.mesh.terrain, f32::INFINITY);
         let plants = (!result.mesh.plants.is_empty())
             .then(|| Mesh::upload(device, &result.mesh.plants, 160.0));
-        self.chunks
-            .insert(result.coordinate, Chunk { surface, plants });
+        let water = (!result.mesh.water.is_empty())
+            .then(|| Mesh::upload(device, &result.mesh.water, f32::INFINITY));
+        self.chunks.insert(
+            result.coordinate,
+            Chunk {
+                surface,
+                plants,
+                water,
+            },
+        );
         if self.profile {
             eprintln!("profile chunk {coordinate:?}: generate {build_ms:.2} ms, upload {:.2} ms, {bytes} bytes", started.elapsed().as_secs_f64() * 1000.0);
         }
@@ -192,13 +219,34 @@ fn resident_radius(camera: Vec3, loaded: impl Fn((i32, i32)) -> bool) -> f32 {
     radius
 }
 
-fn result_is_current(result: &BuildResult, generation: u64, center: (i32, i32)) -> bool {
-    result.generation == generation && within_radius(result.coordinate, center, VIEW_RADIUS)
+/// Cardinal meshes read this chunk's lighting, even for interior edits.
+/// Corner AO also reads the diagonal voxel at a shared chunk corner.
+fn affected_chunks(x: i32, z: i32) -> impl Iterator<Item = (i32, i32)> {
+    let (cx, cz) = world_to_chunk_public(x, z);
+    let x = x.rem_euclid(CHUNK_SIZE);
+    let z = z.rem_euclid(CHUNK_SIZE);
+    (-1..=1).flat_map(move |dx| {
+        (-1..=1).filter_map(move |dz| {
+            let shares_x_edge = (dx == -1 && x == 0) || (dx == 1 && x == CHUNK_SIZE - 1);
+            let shares_z_edge = (dz == -1 && z == 0) || (dz == 1 && z == CHUNK_SIZE - 1);
+            (dx == 0 || dz == 0 || (shares_x_edge && shares_z_edge)).then_some((cx + dx, cz + dz))
+        })
+    })
+}
+
+fn result_is_current(
+    result: &BuildResult,
+    generation: u64,
+    center: (i32, i32),
+    dirty: &HashSet<(i32, i32)>,
+) -> bool {
+    result.generation == generation
+        && within_radius(result.coordinate, center, VIEW_RADIUS + 1)
+        && !dirty.contains(&result.coordinate)
 }
 
 pub fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 4] =
-        wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Uint32];
+    const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Uint32, 4 => Uint32, 5 => Float32];
     wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
         step_mode: wgpu::VertexStepMode::Vertex,
@@ -211,9 +259,13 @@ fn chunk_coordinate(position: f32) -> i32 {
 }
 
 fn within_radius(coordinate: (i32, i32), center: (i32, i32), radius: i32) -> bool {
-    let dx = coordinate.0 - center.0;
-    let dz = coordinate.1 - center.1;
-    dx * dx + dz * dz <= radius * radius
+    distance_squared(coordinate, center) <= i64::from(radius).pow(2)
+}
+
+fn distance_squared(coordinate: (i32, i32), center: (i32, i32)) -> i64 {
+    let dx = i64::from(coordinate.0) - i64::from(center.0);
+    let dz = i64::from(coordinate.1) - i64::from(center.1);
+    dx * dx + dz * dz
 }
 
 fn nearest_missing(
@@ -288,12 +340,33 @@ mod tests {
             mesh: ChunkMesh {
                 terrain: Vec::new(),
                 plants: Vec::new(),
+                water: Vec::new(),
             },
             build_ms: 0.0,
         };
-        assert!(result_is_current(&result, 2, (0, 0)));
-        assert!(!result_is_current(&result, 3, (0, 0)));
-        assert!(!result_is_current(&result, 2, (VIEW_RADIUS + 1, 0)));
+        let dirty = HashSet::new();
+        assert!(result_is_current(&result, 2, (0, 0), &dirty));
+        assert!(!result_is_current(&result, 3, (0, 0), &dirty));
+        assert!(result_is_current(&result, 2, (VIEW_RADIUS + 1, 0), &dirty));
+        assert!(!result_is_current(&result, 2, (VIEW_RADIUS + 2, 0), &dirty));
+        assert!(!result_is_current(
+            &result,
+            2,
+            (0, 0),
+            &HashSet::from([(0, 0)])
+        ));
+    }
+
+    #[test]
+    fn edit_refreshes_light_neighbors_and_shared_corner_ao() {
+        assert_eq!(
+            affected_chunks(10, 10).collect::<HashSet<_>>(),
+            HashSet::from([(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)])
+        );
+        assert_eq!(
+            affected_chunks(-1, 0).collect::<HashSet<_>>(),
+            HashSet::from([(-1, 0), (-2, 0), (0, 0), (-1, -1), (-1, 1), (0, -1)])
+        );
     }
 
     #[test]

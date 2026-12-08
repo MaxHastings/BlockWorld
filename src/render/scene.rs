@@ -24,6 +24,7 @@ pub(super) struct Uniforms {
     shadow_scale: [[f32; 4]; 2],
     shadow_params: [f32; 4],
     shadow_fade: [f32; 4],
+    camera_in_water: [f32; 4],
 }
 
 pub(super) struct SceneFrame {
@@ -33,6 +34,7 @@ pub(super) struct SceneFrame {
 }
 
 impl SceneFrame {
+    #[allow(clippy::too_many_arguments)] // signature refactor tracked: BUGS.md BUG-017
     pub fn new(
         position: Vec3,
         forward: Vec3,
@@ -41,6 +43,7 @@ impl SceneFrame {
         aspect: f32,
         casters: &[Bounds],
         resident_radius: f32,
+        in_water: bool,
     ) -> Self {
         let view_rotation = Mat4::look_to_rh(Vec3::ZERO, forward, Vec3::Y);
         let view = view_rotation * Mat4::from_translation(-position);
@@ -96,6 +99,7 @@ impl SceneFrame {
                 BLEND_HALF_WIDTH,
             ],
             shadow_fade: [DISTANCE_FADE, 0.0, 0.0, 0.0],
+            camera_in_water: [f32::from(in_water), 0.0, 0.0, 0.0],
         };
         Self {
             uniforms,
@@ -153,7 +157,16 @@ mod tests {
     #[test]
     fn sky_rays_are_independent_of_camera_translation() {
         let forward = Vec3::new(0.3, 0.2, -0.9).normalize();
-        let origin = SceneFrame::new(Vec3::ZERO, forward, 400.0, 10.0, 16.0 / 9.0, &[], 300.0);
+        let origin = SceneFrame::new(
+            Vec3::ZERO,
+            forward,
+            400.0,
+            10.0,
+            16.0 / 9.0,
+            &[],
+            300.0,
+            false,
+        );
         let moved = SceneFrame::new(
             Vec3::new(8192.0, 120.0, -4096.0),
             forward,
@@ -162,6 +175,7 @@ mod tests {
             16.0 / 9.0,
             &[],
             300.0,
+            false,
         );
         assert_eq!(
             origin.uniforms.inverse_sky_view_projection,
