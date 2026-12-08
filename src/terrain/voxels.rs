@@ -1,7 +1,7 @@
 //! Voxel world data: each chunk owns a 3D grid of material IDs.
 //! The world IS the voxels; there's no heightmap overlay.
 
-use super::material::Material;
+use super::material::{BlockClass, Material};
 use super::{Terrain, CHUNK_SIZE};
 
 /// Lowest world Y the voxel grid covers. Terrain generates down to -119,
@@ -54,16 +54,27 @@ impl ChunkVoxels {
         self.blocks[index] = material;
     }
 
-    /// Check if a position is solid (not air).
+    /// Check if a position is solid (not air, not liquid).
     #[inline]
     pub fn is_solid(&self, x: i32, y: i32, z: i32) -> bool {
-        self.get(x, y, z) != AIR
+        is_solid_id(self.get(x, y, z))
+    }
+
+    /// Raw voxel bytes, for hashing and persistence.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.blocks
     }
 
     #[inline]
     fn index(&self, x: i32, y: i32, z: i32) -> usize {
         ((x * CHUNK_SIZE + z) * WORLD_HEIGHT + (y - WORLD_FLOOR)) as usize
     }
+}
+
+/// A material ID is solid when it is neither air nor a liquid.
+#[inline]
+pub fn is_solid_id(material: u8) -> bool {
+    material != AIR && Material::from(material as u32).class() != BlockClass::Liquid
 }
 
 /// Generate voxel data for a chunk from terrain noise.

@@ -14,7 +14,7 @@ mod shadows;
 mod sky;
 
 use crate::game::Game;
-use crate::terrain::material::{Material, ShadowPolicy, WIND_AMPLITUDE};
+use crate::terrain::material::{BlockClass, Material, ShadowPolicy, WIND_AMPLITUDE};
 use crate::terrain::Terrain;
 use chunks::{vertex_layout, ChunkCache};
 use scene::{SceneFrame, Uniforms};
@@ -26,6 +26,7 @@ pub struct Renderer {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     terrain_pipeline: wgpu::RenderPipeline,
+    water_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     terrain_bind_group: wgpu::BindGroup,
@@ -370,6 +371,51 @@ impl Renderer {
             multiview: None,
             cache: None,
         });
+        let water_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("water pipeline"),
+            layout: Some(&pipeline_layout(
+                &device,
+                "water pipeline layout",
+                &terrain_layout,
+            )),
+            vertex: wgpu::VertexState {
+                module: &terrain_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[vertex_layout()],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &terrain_shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::SrcAlpha,
+                            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent::REPLACE,
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth24Plus,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview: None,
+            cache: None,
+        });
         let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("geometry directional shadow pipeline"),
             layout: Some(&pipeline_layout(
@@ -460,6 +506,7 @@ impl Renderer {
             surface,
             config,
             terrain_pipeline,
+            water_pipeline,
             shadow_pipeline,
             sky_pipeline,
             terrain_bind_group,
@@ -681,6 +728,15 @@ impl Renderer {
                     pass.draw(0..mesh.vertex_count, 0..1);
                 }
             }
+            pass.set_pipeline(&self.water_pipeline);
+            for mesh in self.chunks.water_meshes() {
+                if mesh.in_visible_range(game.position)
+                    && mesh.bounds.visible(scene.view_projection)
+                {
+                    pass.set_vertex_buffer(0, mesh.buffer.slice(..));
+                    pass.draw(0..mesh.vertex_count, 0..1);
+                }
+            }
         }
         if profile_gpu && self.timestamp_inside_encoders {
             if let Some(queries) = &self.gpu_queries {
@@ -731,15 +787,16 @@ fn terrain_shader_source() -> String {
     let properties = Material::ALL
         .map(|material| {
             format!(
-                "vec3<u32>({}u, {}u, {}u)",
+                "vec4<u32>({}u, {}u, {}u, {}u)",
                 u32::from(material.alpha_test()),
                 u32::from(material.shadow_policy() != ShadowPolicy::None),
                 u32::from(material.wind()),
+                u32::from(material.class() == BlockClass::Liquid),
             )
         })
         .join(",\n");
     format!(
-        "const MATERIAL_PROPERTIES = array<vec3<u32>, {}>({properties});\n\
+        "const MATERIAL_PROPERTIES = array<vec4<u32>, {}>({properties});\n\
          const WIND_AMPLITUDE = vec2<f32>({}, {});\n\
          const MAT_SPRUCE_LEAVES: u32 = {}u;\n{}\n{}",
         Material::ALL.len(),

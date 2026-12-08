@@ -264,7 +264,7 @@ impl Terrain {
         if let Some(voxels) = self.get_voxels(cx, cz) {
             voxels.is_solid(lx, wy, lz)
         } else if let Some(&material) = self.edits.get(&(wx, wy, wz)) {
-            material != voxels::AIR
+            voxels::is_solid_id(material)
         } else {
             wy >= voxels::WORLD_FLOOR && wy <= self.height_at(wx, wz)
         }
@@ -384,6 +384,31 @@ mod tests {
         for (x, z) in [(-65, -1), (0, 0), (63, 64), (512, -345)] {
             assert_eq!(a.height_at(x, z), b.height_at(x, z));
         }
+    }
+
+    #[test]
+    fn golden_voxel_hash_baseline() {
+        let terrain = Terrain::with_seed(42);
+        for (chunk_x, chunk_z) in [(0, 0), (3, -2)] {
+            terrain.chunk_voxels(chunk_x, chunk_z);
+            let voxels = terrain.get_voxels(chunk_x, chunk_z).unwrap();
+            let mut hash = 0xcbf29ce484222325_u64;
+            for &byte in voxels.as_bytes() {
+                hash ^= byte as u64;
+                hash = hash.wrapping_mul(0x100000001b3);
+            }
+            println!("GOLDEN {chunk_x},{chunk_z} {hash:#018x}");
+        }
+    }
+
+    #[test]
+    fn water_is_not_solid() {
+        let mut terrain = Terrain::with_seed(42);
+        terrain.chunk_voxels(0, 0);
+        let surface = terrain.column_surface(0, 0).expect("terrain has ground");
+        terrain.set_voxel(0, surface, 0, crate::terrain::material::Material::Water as u8);
+        assert!(!terrain.is_solid(0, surface, 0));
+        assert!(terrain.is_solid(0, surface - 1, 0));
     }
 
     #[test]

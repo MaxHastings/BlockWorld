@@ -33,6 +33,7 @@ impl Vertex {
 pub struct ChunkMesh {
     pub terrain: Vec<Vertex>,
     pub plants: Vec<Vertex>,
+    pub water: Vec<Vertex>,
 }
 
 pub(crate) fn plant_at(column: Column, hash: u32) -> Option<Material> {

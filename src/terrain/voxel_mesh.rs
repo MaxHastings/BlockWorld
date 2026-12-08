@@ -3,7 +3,7 @@
 //! trees the heightmap mesher used to produce.
 
 use super::map::column_at;
-use super::material::Material;
+use super::material::{BlockClass, Material};
 use super::mesh::{plant_at, plant_quads, tree_mesh, ChunkMesh, Vertex};
 use super::voxels::{AIR, WORLD_CEIL, WORLD_FLOOR};
 use super::{Terrain, CHUNK_SIZE};
@@ -25,6 +25,25 @@ pub fn build_chunk_mesh(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Ch
     let mut mesh = build_terrain_faces(terrain, chunk_x, chunk_z);
     add_vegetation(terrain, chunk_x, chunk_z, &mut mesh);
     mesh
+}
+
+fn class_of(material: u8) -> BlockClass {
+    Material::from(material as u32).class()
+}
+
+/// Whether a neighbor voxel hides the face of a block with `self_class`.
+/// Air never hides. Opaque/cutout faces hide against anything non-air except
+/// liquid (so terrain stays visible through water). Liquid faces show against
+/// air, cutout, and plants; they hide against liquid and opaque blocks.
+fn hides_face(self_class: BlockClass, neighbor: u8) -> bool {
+    if neighbor == AIR {
+        return false;
+    }
+    let neighbor_class = class_of(neighbor);
+    match self_class {
+        BlockClass::Liquid => !matches!(neighbor_class, BlockClass::Cutout | BlockClass::Plant),
+        _ => neighbor_class != BlockClass::Liquid,
+    }
 }
 
 fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> ChunkMesh {
@@ -50,6 +69,7 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
     let origin_x = chunk_x * CHUNK_SIZE;
     let origin_z = chunk_z * CHUNK_SIZE;
     let mut terrain_verts = Vec::new();
+    let mut water_verts = Vec::new();
     let plants = Vec::new();
 
     for x in 0..CHUNK_SIZE {
@@ -66,35 +86,53 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
                 if material == AIR {
                     continue;
                 }
+                let self_class = class_of(material);
+                let out = if self_class == BlockClass::Liquid {
+                    &mut water_verts
+                } else {
+                    &mut terrain_verts
+                };
 
-                // Neighbour solidity resolved against the five chunk slices.
-                let solid_top = target.get(x, y + 1, z) != AIR;
-                let solid_bottom = target.get(x, y - 1, z) != AIR;
-                let solid_north = if at_north_edge {
-                    north.get(x, y, CHUNK_SIZE - 1) != AIR
-                } else {
-                    target.get(x, y, z - 1) != AIR
-                };
-                let solid_south = if at_south_edge {
-                    south.get(x, y, 0) != AIR
-                } else {
-                    target.get(x, y, z + 1) != AIR
-                };
-                let solid_west = if at_west_edge {
-                    west.get(CHUNK_SIZE - 1, y, z) != AIR
-                } else {
-                    target.get(x - 1, y, z) != AIR
-                };
-                let solid_east = if at_east_edge {
-                    east.get(0, y, z) != AIR
-                } else {
-                    target.get(x + 1, y, z) != AIR
-                };
+                // Neighbor visibility resolved against the five chunk slices.
+                let hides_top = hides_face(self_class, target.get(x, y + 1, z));
+                let hides_bottom = hides_face(self_class, target.get(x, y - 1, z));
+                let hides_north = hides_face(
+                    self_class,
+                    if at_north_edge {
+                        north.get(x, y, CHUNK_SIZE - 1)
+                    } else {
+                        target.get(x, y, z - 1)
+                    },
+                );
+                let hides_south = hides_face(
+                    self_class,
+                    if at_south_edge {
+                        south.get(x, y, 0)
+                    } else {
+                        target.get(x, y, z + 1)
+                    },
+                );
+                let hides_west = hides_face(
+                    self_class,
+                    if at_west_edge {
+                        west.get(CHUNK_SIZE - 1, y, z)
+                    } else {
+                        target.get(x - 1, y, z)
+                    },
+                );
+                let hides_east = hides_face(
+                    self_class,
+                    if at_east_edge {
+                        east.get(0, y, z)
+                    } else {
+                        target.get(x + 1, y, z)
+                    },
+                );
 
                 // Top face (+Y)
-                if !solid_top {
+                if !hides_top {
                     emit_face(
-                        &mut terrain_verts,
+                        out,
                         [0.0, 1.0, 0.0],
                         Face::Top,
                         [
@@ -110,9 +148,9 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
                     );
                 }
                 // Bottom face (-Y): skip the world floor, nothing is below it.
-                if y > WORLD_FLOOR && !solid_bottom {
+                if y > WORLD_FLOOR && !hides_bottom {
                     emit_face(
-                        &mut terrain_verts,
+                        out,
                         [0.0, -1.0, 0.0],
                         Face::Bottom,
                         [
@@ -128,9 +166,9 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
                     );
                 }
                 // North face (-Z)
-                if !solid_north {
+                if !hides_north {
                     emit_face(
-                        &mut terrain_verts,
+                        out,
                         [0.0, 0.0, -1.0],
                         Face::Side,
                         [
@@ -146,9 +184,9 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
                     );
                 }
                 // South face (+Z)
-                if !solid_south {
+                if !hides_south {
                     emit_face(
-                        &mut terrain_verts,
+                        out,
                         [0.0, 0.0, 1.0],
                         Face::Side,
                         [
@@ -164,9 +202,9 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
                     );
                 }
                 // West face (-X)
-                if !solid_west {
+                if !hides_west {
                     emit_face(
-                        &mut terrain_verts,
+                        out,
                         [-1.0, 0.0, 0.0],
                         Face::Side,
                         [
@@ -182,9 +220,9 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
                     );
                 }
                 // East face (+X)
-                if !solid_east {
+                if !hides_east {
                     emit_face(
-                        &mut terrain_verts,
+                        out,
                         [1.0, 0.0, 0.0],
                         Face::Side,
                         [
@@ -206,6 +244,7 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
     ChunkMesh {
         terrain: terrain_verts,
         plants,
+        water: water_verts,
     }
 }
 
@@ -260,6 +299,12 @@ fn face_material(material: u8, face: Face) -> Material {
         (11, Face::Top) | (11, Face::Bottom) => Material::SpruceLogTop,
         (11, Face::Side) => Material::SpruceLog,
         (12, _) => Material::SpruceLogTop,
+        (17, Face::Top) | (17, Face::Bottom) => Material::OakLogTop,
+        (17, Face::Side) => Material::OakLog,
+        (19, _) => Material::OakLogTop,
+        (20, Face::Top) | (20, Face::Bottom) => Material::BirchLogTop,
+        (20, Face::Side) => Material::BirchLog,
+        (22, _) => Material::BirchLogTop,
         _ => Material::from(material as u32),
     }
 }
@@ -328,6 +373,7 @@ mod tests {
         // 6 faces x 6 vertices per face (2 triangles) = 36 vertices
         assert_eq!(mesh.terrain.len(), 36);
         assert!(mesh.plants.is_empty());
+        assert!(mesh.water.is_empty());
     }
 
     #[test]
@@ -427,6 +473,36 @@ mod tests {
             .map(|v| v.material)
             .collect();
         assert!(cap_materials.contains(&(Material::SpruceLogTop as u32)));
+    }
+
+    #[test]
+    fn water_blocks_render_in_the_translucent_buffer() {
+        let mut terrain = cleared_chunk();
+        set(&mut terrain, 10, 10, 10, Material::Water as u8);
+        let mesh = build_terrain_faces(&mut terrain, 0, 0);
+        assert_eq!(mesh.terrain.len(), 0);
+        assert_eq!(mesh.water.len(), 36);
+    }
+
+    #[test]
+    fn adjacent_water_culls_shared_faces() {
+        let mut terrain = cleared_chunk();
+        set(&mut terrain, 10, 10, 10, Material::Water as u8);
+        set(&mut terrain, 11, 10, 10, Material::Water as u8);
+        let mesh = build_terrain_faces(&mut terrain, 0, 0);
+        assert_eq!(mesh.water.len(), 60);
+    }
+
+    #[test]
+    fn terrain_under_water_stays_visible() {
+        let mut terrain = cleared_chunk();
+        set(&mut terrain, 10, 10, 10, Material::Stone as u8);
+        set(&mut terrain, 10, 11, 10, Material::Water as u8);
+        let mesh = build_terrain_faces(&mut terrain, 0, 0);
+        // Stone keeps all six faces (its top is no longer hidden by water);
+        // water emits five faces (its bottom hides against the stone).
+        assert_eq!(mesh.terrain.len(), 36);
+        assert_eq!(mesh.water.len(), 30);
     }
 
     #[test]

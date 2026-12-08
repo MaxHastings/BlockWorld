@@ -173,5 +173,10 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let view_direction = normalize(input.relative_position);
     let fog = sky_color(view_direction);
     let visibility = 1.0 - smoothstep(260.0, 430.0, distance);
-    return vec4<f32>(mix(fog, lit, visibility), texel.a);
+    // Liquid blocks render translucent; the water pipeline blends them.
+    var alpha = texel.a;
+    if MATERIAL_PROPERTIES[input.material].w != 0u {
+        alpha = 0.72;
+    }
+    return vec4<f32>(mix(fog, lit, visibility), alpha);
 }

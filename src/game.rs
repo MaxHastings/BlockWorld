@@ -101,10 +101,12 @@ impl Game {
             KeyCode::Digit1 => self.selected_material = 0, // GrassTop
             KeyCode::Digit2 => self.selected_material = 2, // Dirt
             KeyCode::Digit3 => self.selected_material = 3, // Stone
-            KeyCode::Digit4 => self.selected_material = 4, // Andesite
-            KeyCode::Digit5 => self.selected_material = 5, // Snow
-            KeyCode::Digit6 => self.selected_material = 11, // SpruceLog
-            KeyCode::Digit7 => self.selected_material = 13, // SpruceLeaves
+            KeyCode::Digit4 => self.selected_material = 14, // Sand
+            KeyCode::Digit5 => self.selected_material = 15, // Gravel
+            KeyCode::Digit6 => self.selected_material = 17, // OakLog
+            KeyCode::Digit7 => self.selected_material = 11, // SpruceLog
+            KeyCode::Digit8 => self.selected_material = 13, // SpruceLeaves
+            KeyCode::Digit9 => self.selected_material = 23, // Water
             _ => {}
         }
     }

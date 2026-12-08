@@ -16,6 +16,7 @@ use crate::terrain::{Terrain, CHUNK_SIZE, VIEW_RADIUS};
 struct Chunk {
     surface: Mesh,
     plants: Option<Mesh>,
+    water: Option<Mesh>,
 }
 
 pub struct ChunkCache {
@@ -101,6 +102,11 @@ impl ChunkCache {
             .flat_map(|chunk| std::iter::once(&chunk.surface).chain(chunk.plants.iter()))
     }
 
+    /// Translucent water buffers, drawn after opaque terrain.
+    pub(super) fn water_meshes(&self) -> impl Iterator<Item = &Mesh> {
+        self.chunks.values().filter_map(|chunk| chunk.water.as_ref())
+    }
+
     /// Mark a chunk as dirty (needs rebuild).
     pub fn mark_dirty(&mut self, chunk_x: i32, chunk_z: i32) {
         self.dirty_chunks.insert((chunk_x, chunk_z));
@@ -160,13 +166,22 @@ impl ChunkCache {
         let started = Instant::now();
         let build_ms = result.build_ms;
         let coordinate = result.coordinate;
-        let bytes =
-            (result.mesh.terrain.len() + result.mesh.plants.len()) * std::mem::size_of::<Vertex>();
+        let bytes = (result.mesh.terrain.len() + result.mesh.plants.len()
+            + result.mesh.water.len())
+            * std::mem::size_of::<Vertex>();
         let surface = Mesh::upload(device, &result.mesh.terrain, f32::INFINITY);
         let plants = (!result.mesh.plants.is_empty())
             .then(|| Mesh::upload(device, &result.mesh.plants, 160.0));
-        self.chunks
-            .insert(result.coordinate, Chunk { surface, plants });
+        let water = (!result.mesh.water.is_empty())
+            .then(|| Mesh::upload(device, &result.mesh.water, f32::INFINITY));
+        self.chunks.insert(
+            result.coordinate,
+            Chunk {
+                surface,
+                plants,
+                water,
+            },
+        );
         if self.profile {
             eprintln!("profile chunk {coordinate:?}: generate {build_ms:.2} ms, upload {:.2} ms, {bytes} bytes", started.elapsed().as_secs_f64() * 1000.0);
         }
@@ -288,6 +303,7 @@ mod tests {
             mesh: ChunkMesh {
                 terrain: Vec::new(),
                 plants: Vec::new(),
+                water: Vec::new(),
             },
             build_ms: 0.0,
         };

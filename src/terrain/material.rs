@@ -15,20 +15,44 @@ pub enum Material {
     SpruceLog,
     SpruceLogTop,
     SpruceLeaves,
+    Sand,
+    Gravel,
+    Bedrock,
+    OakLog,
+    OakLeaves,
+    OakLogTop,
+    BirchLog,
+    BirchLeaves,
+    BirchLogTop,
+    Water,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShadowPolicy {
     Opaque,
     AlphaTested,
     None,
 }
 
+/// Rendering/physics class of a block: how the mesher culls it, how the
+/// shader treats it, and how physics interacts with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockClass {
+    /// Full cube that hides neighboring faces (stone, dirt, sand, wood...).
+    Opaque,
+    /// Alpha-tested cube (leaves): hides nothing, cuts out in the shader.
+    Cutout,
+    /// Liquid (water): translucent pass, non-solid for physics and raycasts.
+    Liquid,
+    /// Cross-quad plant overlay (grass, flowers): wind-swayed, non-shadowing.
+    Plant,
+}
+
 // Shared by shader generation and conservative CPU deformation bounds.
 pub const WIND_AMPLITUDE: [f32; 2] = [0.045, 0.025];
 
 impl Material {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 24] = [
         Self::GrassTop,
         Self::GrassSide,
         Self::Dirt,
@@ -43,26 +67,42 @@ impl Material {
         Self::SpruceLog,
         Self::SpruceLogTop,
         Self::SpruceLeaves,
+        Self::Sand,
+        Self::Gravel,
+        Self::Bedrock,
+        Self::OakLog,
+        Self::OakLeaves,
+        Self::OakLogTop,
+        Self::BirchLog,
+        Self::BirchLeaves,
+        Self::BirchLogTop,
+        Self::Water,
     ];
 
+    pub fn class(self) -> BlockClass {
+        match self {
+            Self::TallGrass | Self::Dandelion | Self::OxeyeDaisy | Self::Cornflower => {
+                BlockClass::Plant
+            }
+            Self::SpruceLeaves | Self::OakLeaves | Self::BirchLeaves => BlockClass::Cutout,
+            Self::Water => BlockClass::Liquid,
+            _ => BlockClass::Opaque,
+        }
+    }
+
     pub fn wind(self) -> bool {
-        matches!(
-            self,
-            Self::TallGrass | Self::Dandelion | Self::OxeyeDaisy | Self::Cornflower
-        )
+        self.class() == BlockClass::Plant
     }
 
     pub fn alpha_test(self) -> bool {
-        self.wind() || self == Self::SpruceLeaves
+        matches!(self.class(), BlockClass::Plant | BlockClass::Cutout)
     }
 
     pub fn shadow_policy(self) -> ShadowPolicy {
-        match self {
-            Self::TallGrass | Self::Dandelion | Self::OxeyeDaisy | Self::Cornflower => {
-                ShadowPolicy::None
-            }
-            Self::SpruceLeaves => ShadowPolicy::AlphaTested,
-            _ => ShadowPolicy::Opaque,
+        match self.class() {
+            BlockClass::Plant | BlockClass::Liquid => ShadowPolicy::None,
+            BlockClass::Cutout => ShadowPolicy::AlphaTested,
+            BlockClass::Opaque => ShadowPolicy::Opaque,
         }
     }
 
@@ -82,6 +122,16 @@ impl Material {
             11 => Self::SpruceLog,
             12 => Self::SpruceLogTop,
             13 => Self::SpruceLeaves,
+            14 => Self::Sand,
+            15 => Self::Gravel,
+            16 => Self::Bedrock,
+            17 => Self::OakLog,
+            18 => Self::OakLeaves,
+            19 => Self::OakLogTop,
+            20 => Self::BirchLog,
+            21 => Self::BirchLeaves,
+            22 => Self::BirchLogTop,
+            23 => Self::Water,
             _ => Self::Stone,
         }
     }
@@ -89,7 +139,7 @@ impl Material {
 
 // Layer order matches Material. Keep the supplied images intact: the GPU
 // texture array selects a face without baking a new atlas or tinting dirt.
-pub const TEXTURES: [&[u8]; 14] = [
+pub const TEXTURES: [&[u8]; 24] = [
     include_bytes!("../../res/blocks/grass_carried.png"),
     include_bytes!("../../res/blocks/grass_side_carried.png"),
     include_bytes!("../../res/blocks/dirt.png"),
@@ -104,4 +154,57 @@ pub const TEXTURES: [&[u8]; 14] = [
     include_bytes!("../../res/blocks/log_spruce.png"),
     include_bytes!("../../res/blocks/log_spruce_top.png"),
     include_bytes!("../../res/blocks/leaves_spruce_cutout.png"),
+    include_bytes!("../../res/blocks/sand.png"),
+    include_bytes!("../../res/blocks/gravel.png"),
+    include_bytes!("../../res/blocks/bedrock.png"),
+    include_bytes!("../../res/blocks/log_oak.png"),
+    include_bytes!("../../res/blocks/leaves_oak_cutout.png"),
+    include_bytes!("../../res/blocks/log_oak_top.png"),
+    include_bytes!("../../res/blocks/log_birch.png"),
+    include_bytes!("../../res/blocks/leaves_birch_cutout.png"),
+    include_bytes!("../../res/blocks/log_birch_top.png"),
+    include_bytes!("../../res/blocks/water.png"),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_material_has_a_class_and_texture_layer() {
+        assert_eq!(TEXTURES.len(), Material::ALL.len());
+        for material in Material::ALL {
+            let _ = material.class();
+        }
+    }
+
+    #[test]
+    fn wind_and_alpha_test_match_the_legacy_rules() {
+        for material in [
+            Material::TallGrass,
+            Material::Dandelion,
+            Material::OxeyeDaisy,
+            Material::Cornflower,
+        ] {
+            assert!(material.wind());
+            assert!(material.alpha_test());
+            assert_eq!(material.shadow_policy(), ShadowPolicy::None);
+        }
+        assert!(Material::SpruceLeaves.alpha_test());
+        assert!(!Material::SpruceLeaves.wind());
+        assert_eq!(
+            Material::SpruceLeaves.shadow_policy(),
+            ShadowPolicy::AlphaTested
+        );
+        assert!(!Material::Stone.alpha_test());
+        assert!(!Material::Stone.wind());
+        assert_eq!(Material::Stone.shadow_policy(), ShadowPolicy::Opaque);
+    }
+
+    #[test]
+    fn from_round_trips_every_material() {
+        for (index, material) in Material::ALL.iter().enumerate() {
+            assert_eq!(Material::from(index as u32), *material);
+        }
+    }
+}
