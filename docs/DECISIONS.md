@@ -90,3 +90,24 @@ below is recorded here and can be vetoed at any time.
     semantics and is an owner call — the default is to document only (Step
     7.2); if the owner wants it later it becomes a follow-up phase. Flow
     simulation stays out of scope (product question 3).
+
+17. **Highlight implementation: line-list wireframe.** The targeted-block
+    highlight (finding N3 — the state was tracked every frame but never drawn)
+    renders as a 12-edge cube wireframe: a dedicated line-list pipeline with
+    `vs_highlight`/`fs_highlight` entry points in `terrain.wgsl`, inflated
+    0.005 so the lines sit just outside the block without z-fighting,
+    depth-tested (`Less`) without depth write, and excluded from shadows.
+    `highlight_vertices` is the countable test seam: empty when inactive,
+    24 vertices when active. Alternatives rejected: a solid translucent box
+    (overdraw + transparency state, obscures the block) and a shader overlay
+    (more plumbing for the same look). The wireframe matches the classic look.
+
+18. **Light-window deferral (3×3 window).** The mesher's light window stays
+    plus-shaped — the target chunk plus its four orthogonal neighbours (five
+    chunks). Known truncations, accepted for v1: light sources two or more
+    chunks away do not propagate, and diagonal corners receive no spread from
+    diagonal chunks. Torch light is border-safe (range 14 < chunk width 64, and
+    the orthogonal neighbour is always in the window — regression-tested). A
+    3×3 window is deferred until mesher optimization lands AND measured
+    headroom exists against the 110 ms/chunk budget (recent sustained runs
+    101.2–104.1 ms). See ADR #1 and the ARCHITECTURE invariants.
