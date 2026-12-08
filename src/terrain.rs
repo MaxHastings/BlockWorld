@@ -379,6 +379,10 @@ mod tests {
         }
     }
 
+    /// Biome and ocean-fraction histogram probe (consolidation Step 2.4 / finding
+    /// N8). Prints fractions and asserts loose ranges with headroom over the
+    /// measured seed-42 values, so it catches catastrophic drift but not tuning
+    /// (biome balance is a playtest observation, not an executor target).
     #[test]
     fn biome_histogram() {
         let terrain = Terrain::with_seed(42);
@@ -387,6 +391,7 @@ mod tests {
         let mut taiga = 0;
         let mut desert = 0;
         let mut mountains = 0;
+        let biome_total = 200_u32 * 200;
         for x in -100..100 {
             for z in -100..100 {
                 match map::column_at(&terrain, x, z).biome {
@@ -398,8 +403,48 @@ mod tests {
                 }
             }
         }
-        println!("BIOMES plains={plains} forest={forest} taiga={taiga} desert={desert} mountains={mountains}");
-        assert!(plains > 0 && forest > 0 && taiga > 0 && desert > 0 && mountains > 0);
+        let frac = |count: u32, total: u32| count as f64 / total as f64;
+        println!(
+            "BIOMES plains={plains} ({:.1}%) forest={forest} ({:.1}%) taiga={taiga} ({:.1}%) desert={desert} ({:.1}%) mountains={mountains} ({:.1}%)",
+            frac(plains, biome_total) * 100.0,
+            frac(forest, biome_total) * 100.0,
+            frac(taiga, biome_total) * 100.0,
+            frac(desert, biome_total) * 100.0,
+            frac(mountains, biome_total) * 100.0
+        );
+
+        // Each biome present and none dominant (measured: desert ~3.4% is the
+        // floor, mountains ~55.7% the ceiling; bounds add headroom).
+        let fractions = [
+            ("plains", frac(plains, biome_total)),
+            ("forest", frac(forest, biome_total)),
+            ("taiga", frac(taiga, biome_total)),
+            ("desert", frac(desert, biome_total)),
+            ("mountains", frac(mountains, biome_total)),
+        ];
+        for (name, fraction) in fractions {
+            assert!(fraction > 0.01, "{name} fraction {fraction:.3} below 1%");
+            assert!(fraction < 0.70, "{name} fraction {fraction:.3} above 70%");
+        }
+
+        // Ocean-fraction probe over a 360k-column window (matching the GEN_NOTES
+        // histogram) — the global ratio is ~26.5%; the origin 40k window is
+        // ocean-heavy, so a wide window is needed for the global figure.
+        let mut ocean = 0_u32;
+        let ocean_total = 600_u32 * 600;
+        for x in -300..300 {
+            for z in -300..300 {
+                if terrain.height_at(x, z) < SEA_LEVEL {
+                    ocean += 1;
+                }
+            }
+        }
+        let ocean_fraction = frac(ocean, ocean_total);
+        println!("OCEAN {ocean} ({:.1}%) of columns below sea level", ocean_fraction * 100.0);
+        assert!(
+            (0.215..=0.315).contains(&ocean_fraction),
+            "ocean fraction {ocean_fraction:.3} outside 26.5% ±5%"
+        );
     }
 
     /// FNV-1a 64 over a chunk's raw voxel bytes — the consolidation golden hash.
