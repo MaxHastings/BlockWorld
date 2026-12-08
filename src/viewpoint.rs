@@ -39,6 +39,11 @@ impl Viewpoint {
         );
     }
 
+    /// The seed this viewpoint restores, given a CLI `--seed` override.
+    pub fn target_seed(&self, seed_override: Option<u32>) -> u32 {
+        seed_override.unwrap_or(self.seed)
+    }
+
     pub fn save(&self, path: &Path) -> Result<(), String> {
         if let Some(parent) = path
             .parent()

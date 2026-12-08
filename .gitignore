@@ -9,6 +9,7 @@
 .settings/
 /viewpoint.bwv
 /world.bwv
+/world.bak.bwv
 
 # Keep the local texture collection available for experiments. The active
 # renderer commits only the images embedded by src/terrain/material.rs.

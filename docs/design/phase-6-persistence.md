@@ -70,3 +70,13 @@ All class S → serial, orchestrator-owned.
 ## Change log
 
 - Dec 2026: initial.
+- Dec 2026 (consolidation Step 1.1): backup-on-seed-switch. `World` gains
+  `backup_path`, `save_backup`, `save_with_backup`, and `rotate_aside`. Before
+  any seed switch (R, viewpoint apply with a differing seed) or any quit-save
+  whose seed differs from the existing `world.bwv`, the displaced world is
+  rotated into `world.bak.bwv` first, so the previous world's seed and edits
+  survive. Missing/malformed world files are skipped (no backup, no crash); a
+  same-seed backup is never overwritten by an older same-seed file. `main.rs`
+  wires R and F9 to back up before regenerating/applying, `--seed` startup
+  rotates the persisted file aside, and quit-save uses `save_with_backup`.
+  `/world.bak.bwv` added to `.gitignore`. 8 scenario tests. DECISIONS #11.

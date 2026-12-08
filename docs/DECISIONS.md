@@ -39,3 +39,14 @@ below is recorded here and can be vetoed at any time.
   is owned by the orchestrator per `docs/PROCESS.md`.
 - Bug tracking: GitHub Issues not assumed; bugs found in playtests are fixed in
   the current slice or logged here.
+
+## Consolidation decisions (Dec 2026)
+
+11. **Backup-on-seed-switch.** Any operation that would displace the live world
+    with a different seed (R regenerate, viewpoint apply with a differing seed)
+    or overwrite a differently-seeded `world.bwv` on quit first rotates the
+    displaced world into a single rotating backup, `world.bak.bwv`. A missing or
+    malformed world file is never backed up and never crashes the save. This
+    closes the data-loss path (consolidation finding (b)/N11): the previous
+    world's seed and edits always survive a seed switch. Same-seed viewpoint
+    applies keep edits and write no backup.
