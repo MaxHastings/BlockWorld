@@ -114,6 +114,10 @@ tasks.
 
 - `cargo build --release` with zero warnings from our crates
 - `cargo test --release` all green
+- declared CI run locally green at handover (`docs/QA.md`, M7): `cargo fmt
+  --all -- --check`, `cargo clippy --locked --all-targets -- -D warnings`,
+  build, test — output recorded in the change log; ledgered exceptions must be
+  owner-visible
 - perf measured against the budgets in `TECHNICAL.md`, numbers recorded
 - verification floor per `docs/QA.md` (M4): feature→test mapping with countable
   seams exists before the cycle starts; full-domain invariant sweeps; ≥1
@@ -172,3 +176,7 @@ tasks.
   rule — a critic pass is required before an executor begins a plan and before
   any cycle is handed over; critic rounds are recorded in the plan change log
   with named corrections.
+- Dec 2026 (post-mortem M7): the DoD gains the declared-CI gate — every
+  handover runs `cargo fmt --all -- --check`, `cargo clippy --locked
+  --all-targets -- -D warnings`, build, and test locally, with output recorded
+  in the change log (QA.md). Applied after the fmt + clippy cleanup commits.

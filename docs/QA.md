@@ -64,6 +64,28 @@ against PRODUCT.md's feature list — every feature must appear with a test name
 or an owner-only flag; this check is proven to catch the phantom class (it is
 how N3 was found).
 
+## Declared CI gates (run locally at every handover, M7)
+
+The repo declares CI in `.github/workflows/build.yml` (fmt + clippy + check +
+test). The automated gates above are weaker than the declared standard —
+post-mortem F10: the declared CI never gated any cycle, and the tree failed it.
+Every handover additionally runs the CI commands locally and pastes the output
+into the change log:
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --release
+cargo test --release
+```
+
+A handover with failing CI commands is not a handover — exceptions must be
+ledgered in `docs/BUGS.md` with an explicit reason and owner-visible note.
+Known state at this writing (Dec 2026): fmt green; clippy green on all tracked
+code except BUG-017 (four documented `#[allow]`s) and BUG-018 (untracked
+`examples/cave_probe.rs`, which keeps clippy exiting 1 until it is adopted or
+removed).
+
 ## Test categories
 
 | Category | What it protects | Examples |
