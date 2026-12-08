@@ -6,7 +6,7 @@ use super::light::{compute, WindowLight};
 use super::map::column_at;
 use super::material::{is_opaque_id, BlockClass, Material};
 use super::mesh::{plant_at, plant_quads, ChunkMesh, Vertex};
-use super::voxels::{ChunkVoxels, AIR, WORLD_CEIL, WORLD_FLOOR};
+use super::voxels::{is_solid_id, ChunkVoxels, AIR, WORLD_CEIL, WORLD_FLOOR};
 use super::{Terrain, CHUNK_SIZE, SEA_LEVEL};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -88,195 +88,230 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
     let mut water_verts = Vec::new();
     let plants = Vec::new();
 
-    for x in 0..CHUNK_SIZE {
+    // Cave-system S4a: column-span scan (GEN_NOTES §5 mitigation). The old
+    // loop paid the full six-neighbor check for every non-air cell of every
+    // column — including fully-enclosed solid runs that emit nothing. Per-cell
+    // emission is unchanged (the closure below is the old body verbatim); the
+    // scan structure is what changed.
+    let mut emit_cell = |x: i32, y: i32, z: i32| {
         let at_west_edge = x == 0;
         let at_east_edge = x == CHUNK_SIZE - 1;
-        for z in 0..CHUNK_SIZE {
-            let at_north_edge = z == 0;
-            let at_south_edge = z == CHUNK_SIZE - 1;
-            let wx = origin_x + x;
-            let wz = origin_z + z;
+        let at_north_edge = z == 0;
+        let at_south_edge = z == CHUNK_SIZE - 1;
+        let wx = origin_x + x;
+        let wz = origin_z + z;
+        let material = target.get(x, y, z);
+        let self_class = class_of(material);
+        let out = if self_class == BlockClass::Liquid {
+            &mut water_verts
+        } else {
+            &mut terrain_verts
+        };
 
+        // Neighbor visibility resolved against the five chunk slices.
+        let hides_top = hides_face(self_class, target.get(x, y + 1, z));
+        let hides_bottom = hides_face(self_class, target.get(x, y - 1, z));
+        let hides_north = hides_face(
+            self_class,
+            if at_north_edge {
+                north.get(x, y, CHUNK_SIZE - 1)
+            } else {
+                target.get(x, y, z - 1)
+            },
+        );
+        let hides_south = hides_face(
+            self_class,
+            if at_south_edge {
+                south.get(x, y, 0)
+            } else {
+                target.get(x, y, z + 1)
+            },
+        );
+        let hides_west = hides_face(
+            self_class,
+            if at_west_edge {
+                west.get(CHUNK_SIZE - 1, y, z)
+            } else {
+                target.get(x - 1, y, z)
+            },
+        );
+        let hides_east = hides_face(
+            self_class,
+            if at_east_edge {
+                east.get(0, y, z)
+            } else {
+                target.get(x + 1, y, z)
+            },
+        );
+
+        // Top face (+Y)
+        if !hides_top {
+            emit_face(
+                out,
+                [0.0, 1.0, 0.0],
+                Face::Top,
+                [
+                    [wx as f32, y as f32 + 1.0, wz as f32],
+                    [wx as f32 + 1.0, y as f32 + 1.0, wz as f32],
+                    [wx as f32 + 1.0, y as f32 + 1.0, wz as f32 + 1.0],
+                    [wx as f32, y as f32 + 1.0, wz as f32 + 1.0],
+                ],
+                material,
+                wx,
+                y,
+                wz,
+                &window_light,
+                &window,
+                origin_x,
+                origin_z,
+            );
+        }
+        // Bottom face (-Y): skip the world floor, nothing is below it.
+        if y > WORLD_FLOOR && !hides_bottom {
+            emit_face(
+                out,
+                [0.0, -1.0, 0.0],
+                Face::Bottom,
+                [
+                    [wx as f32, y as f32, wz as f32],
+                    [wx as f32, y as f32, wz as f32 + 1.0],
+                    [wx as f32 + 1.0, y as f32, wz as f32 + 1.0],
+                    [wx as f32 + 1.0, y as f32, wz as f32],
+                ],
+                material,
+                wx,
+                y,
+                wz,
+                &window_light,
+                &window,
+                origin_x,
+                origin_z,
+            );
+        }
+        // North face (-Z)
+        if !hides_north {
+            emit_face(
+                out,
+                [0.0, 0.0, -1.0],
+                Face::Side,
+                [
+                    [wx as f32, y as f32, wz as f32],
+                    [wx as f32 + 1.0, y as f32, wz as f32],
+                    [wx as f32 + 1.0, y as f32 + 1.0, wz as f32],
+                    [wx as f32, y as f32 + 1.0, wz as f32],
+                ],
+                material,
+                wx,
+                y,
+                wz,
+                &window_light,
+                &window,
+                origin_x,
+                origin_z,
+            );
+        }
+        // South face (+Z)
+        if !hides_south {
+            emit_face(
+                out,
+                [0.0, 0.0, 1.0],
+                Face::Side,
+                [
+                    [wx as f32, y as f32, wz as f32 + 1.0],
+                    [wx as f32 + 1.0, y as f32, wz as f32 + 1.0],
+                    [wx as f32 + 1.0, y as f32 + 1.0, wz as f32 + 1.0],
+                    [wx as f32, y as f32 + 1.0, wz as f32 + 1.0],
+                ],
+                material,
+                wx,
+                y,
+                wz,
+                &window_light,
+                &window,
+                origin_x,
+                origin_z,
+            );
+        }
+        // West face (-X)
+        if !hides_west {
+            emit_face(
+                out,
+                [-1.0, 0.0, 0.0],
+                Face::Side,
+                [
+                    [wx as f32, y as f32, wz as f32],
+                    [wx as f32, y as f32, wz as f32 + 1.0],
+                    [wx as f32, y as f32 + 1.0, wz as f32 + 1.0],
+                    [wx as f32, y as f32 + 1.0, wz as f32],
+                ],
+                material,
+                wx,
+                y,
+                wz,
+                &window_light,
+                &window,
+                origin_x,
+                origin_z,
+            );
+        }
+        // East face (+X)
+        if !hides_east {
+            emit_face(
+                out,
+                [1.0, 0.0, 0.0],
+                Face::Side,
+                [
+                    [wx as f32 + 1.0, y as f32, wz as f32],
+                    [wx as f32 + 1.0, y as f32, wz as f32 + 1.0],
+                    [wx as f32 + 1.0, y as f32 + 1.0, wz as f32 + 1.0],
+                    [wx as f32 + 1.0, y as f32 + 1.0, wz as f32],
+                ],
+                material,
+                wx,
+                y,
+                wz,
+                &window_light,
+                &window,
+                origin_x,
+                origin_z,
+            );
+        }
+    };
+
+    for x in 0..CHUNK_SIZE {
+        for z in 0..CHUNK_SIZE {
             let top = target.top(x, z);
-            for y in WORLD_FLOOR..=top {
+            // A maximal solid span's interior cells have solid above and below
+            // — their top/bottom faces are always hidden — so they can only
+            // emit side faces; if every horizontal neighbor is also solid, the
+            // cell emits nothing and is skipped (output-identical by
+            // construction). Liquid cells keep the unchanged per-cell path
+            // (their visibility rule differs); air is skipped.
+            let mut y = WORLD_FLOOR;
+            while y <= top {
                 let material = target.get(x, y, z);
                 if material == AIR {
+                    y += 1;
                     continue;
                 }
-                let self_class = class_of(material);
-                let out = if self_class == BlockClass::Liquid {
-                    &mut water_verts
-                } else {
-                    &mut terrain_verts
-                };
-
-                // Neighbor visibility resolved against the five chunk slices.
-                let hides_top = hides_face(self_class, target.get(x, y + 1, z));
-                let hides_bottom = hides_face(self_class, target.get(x, y - 1, z));
-                let hides_north = hides_face(
-                    self_class,
-                    if at_north_edge {
-                        north.get(x, y, CHUNK_SIZE - 1)
-                    } else {
-                        target.get(x, y, z - 1)
-                    },
-                );
-                let hides_south = hides_face(
-                    self_class,
-                    if at_south_edge {
-                        south.get(x, y, 0)
-                    } else {
-                        target.get(x, y, z + 1)
-                    },
-                );
-                let hides_west = hides_face(
-                    self_class,
-                    if at_west_edge {
-                        west.get(CHUNK_SIZE - 1, y, z)
-                    } else {
-                        target.get(x - 1, y, z)
-                    },
-                );
-                let hides_east = hides_face(
-                    self_class,
-                    if at_east_edge {
-                        east.get(0, y, z)
-                    } else {
-                        target.get(x + 1, y, z)
-                    },
-                );
-
-                // Top face (+Y)
-                if !hides_top {
-                    emit_face(
-                        out,
-                        [0.0, 1.0, 0.0],
-                        Face::Top,
-                        [
-                            [wx as f32, y as f32 + 1.0, wz as f32],
-                            [wx as f32 + 1.0, y as f32 + 1.0, wz as f32],
-                            [wx as f32 + 1.0, y as f32 + 1.0, wz as f32 + 1.0],
-                            [wx as f32, y as f32 + 1.0, wz as f32 + 1.0],
-                        ],
-                        material,
-                        wx,
-                        y,
-                        wz,
-                        &window_light,
-                        &window,
-                        origin_x,
-                        origin_z,
-                    );
+                if class_of(material) == BlockClass::Liquid {
+                    emit_cell(x, y, z);
+                    y += 1;
+                    continue;
                 }
-                // Bottom face (-Y): skip the world floor, nothing is below it.
-                if y > WORLD_FLOOR && !hides_bottom {
-                    emit_face(
-                        out,
-                        [0.0, -1.0, 0.0],
-                        Face::Bottom,
-                        [
-                            [wx as f32, y as f32, wz as f32],
-                            [wx as f32, y as f32, wz as f32 + 1.0],
-                            [wx as f32 + 1.0, y as f32, wz as f32 + 1.0],
-                            [wx as f32 + 1.0, y as f32, wz as f32],
-                        ],
-                        material,
-                        wx,
-                        y,
-                        wz,
-                        &window_light,
-                        &window,
-                        origin_x,
-                        origin_z,
-                    );
+                let span_start = y;
+                while y <= top && is_solid_id(target.get(x, y, z)) {
+                    y += 1;
                 }
-                // North face (-Z)
-                if !hides_north {
-                    emit_face(
-                        out,
-                        [0.0, 0.0, -1.0],
-                        Face::Side,
-                        [
-                            [wx as f32, y as f32, wz as f32],
-                            [wx as f32 + 1.0, y as f32, wz as f32],
-                            [wx as f32 + 1.0, y as f32 + 1.0, wz as f32],
-                            [wx as f32, y as f32 + 1.0, wz as f32],
-                        ],
-                        material,
-                        wx,
-                        y,
-                        wz,
-                        &window_light,
-                        &window,
-                        origin_x,
-                        origin_z,
-                    );
-                }
-                // South face (+Z)
-                if !hides_south {
-                    emit_face(
-                        out,
-                        [0.0, 0.0, 1.0],
-                        Face::Side,
-                        [
-                            [wx as f32, y as f32, wz as f32 + 1.0],
-                            [wx as f32 + 1.0, y as f32, wz as f32 + 1.0],
-                            [wx as f32 + 1.0, y as f32 + 1.0, wz as f32 + 1.0],
-                            [wx as f32, y as f32 + 1.0, wz as f32 + 1.0],
-                        ],
-                        material,
-                        wx,
-                        y,
-                        wz,
-                        &window_light,
-                        &window,
-                        origin_x,
-                        origin_z,
-                    );
-                }
-                // West face (-X)
-                if !hides_west {
-                    emit_face(
-                        out,
-                        [-1.0, 0.0, 0.0],
-                        Face::Side,
-                        [
-                            [wx as f32, y as f32, wz as f32],
-                            [wx as f32, y as f32, wz as f32 + 1.0],
-                            [wx as f32, y as f32 + 1.0, wz as f32 + 1.0],
-                            [wx as f32, y as f32 + 1.0, wz as f32],
-                        ],
-                        material,
-                        wx,
-                        y,
-                        wz,
-                        &window_light,
-                        &window,
-                        origin_x,
-                        origin_z,
-                    );
-                }
-                // East face (+X)
-                if !hides_east {
-                    emit_face(
-                        out,
-                        [1.0, 0.0, 0.0],
-                        Face::Side,
-                        [
-                            [wx as f32 + 1.0, y as f32, wz as f32],
-                            [wx as f32 + 1.0, y as f32, wz as f32 + 1.0],
-                            [wx as f32 + 1.0, y as f32 + 1.0, wz as f32 + 1.0],
-                            [wx as f32 + 1.0, y as f32 + 1.0, wz as f32],
-                        ],
-                        material,
-                        wx,
-                        y,
-                        wz,
-                        &window_light,
-                        &window,
-                        origin_x,
-                        origin_z,
-                    );
+                let span_end = y - 1;
+                for cell_y in span_start..=span_end {
+                    if cell_y > span_start
+                        && cell_y < span_end
+                        && interior_sides_hidden(&window, x, cell_y, z)
+                    {
+                        continue;
+                    }
+                    emit_cell(x, cell_y, z);
                 }
             }
         }
@@ -287,6 +322,34 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
         plants,
         water: water_verts,
     }
+}
+
+/// Cave-system S4a: whether every horizontal neighbor of a solid-span interior
+/// cell hides its side faces. For a non-liquid (opaque/cutout) cell a neighbor
+/// hides a side face exactly when it is non-air and non-liquid — i.e. solid.
+/// The cell's top/bottom are solid span neighbors (always hidden), so if all
+/// four horizontal neighbors hide, the cell emits no faces at all.
+fn interior_sides_hidden(window: &[[&ChunkVoxels; 3]; 3], x: i32, y: i32, z: i32) -> bool {
+    let hides = |neighbor: u8| is_solid_id(neighbor);
+    // window[1][1] is the target chunk; the four orthogonal neighbours are the
+    // same slices the face loop resolves against.
+    hides(if z == 0 {
+        window[0][1].get(x, y, CHUNK_SIZE - 1)
+    } else {
+        window[1][1].get(x, y, z - 1)
+    }) && hides(if z == CHUNK_SIZE - 1 {
+        window[2][1].get(x, y, 0)
+    } else {
+        window[1][1].get(x, y, z + 1)
+    }) && hides(if x == 0 {
+        window[1][0].get(CHUNK_SIZE - 1, y, z)
+    } else {
+        window[1][1].get(x - 1, y, z)
+    }) && hides(if x == CHUNK_SIZE - 1 {
+        window[1][2].get(0, y, z)
+    } else {
+        window[1][1].get(x + 1, y, z)
+    })
 }
 
 /// Emit one quad. Top/bottom faces get per-block UVs; side faces get

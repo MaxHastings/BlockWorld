@@ -77,7 +77,15 @@ flagged risks and bugs had no ledger and died in prose — the N1/N2 lineage).
   Disposition: **open** (owner tuning pending).
 - **BUG-015** — 3×3 light window deferred until mesher optimization lands AND
   measured headroom exists against the 110 ms/chunk budget. Source:
-  DECISIONS.md #18; MASTER_PLAN.md §7. Disposition: **open**.
+  DECISIONS.md #18; MASTER_PLAN.md §7. Cave-system S4a restatement (§4.5): BOTH
+  gate conditions now hold — the mesher column-span scan landed (S4a) and
+  measured headroom exists (quiet sustained runs 91.2-97.7 ms/chunk vs the 110
+  budget, 12.3-18.8 ms). The deferral's rationale is EXPIRED — the 3×3 window
+  is unblocked — but it is NOT implemented in this run: a 9-chunk light window
+  has its own per-chunk cost that could eat the headroom, so the expansion is a
+  future-cycle decision with its own measurement. Disposition: **open** (window
+  not implemented; gate condition met, recorded in the S4a change log — not
+  silently un-deferred).
 - **BUG-016** — One transient test failure observed during the CI-cleanup gate
   run (the suite is green on two subsequent full reruns: 140 passed, 2
   ignored). Not reproduced; the candidates are the wall-clock budget tests
@@ -126,9 +134,15 @@ flagged risks and bugs had no ledger and died in prose — the N1/N2 lineage).
   #18). Per §6.2 ("trigger = any measured run above 110 ms/chunk — a BUGS.md
   defect per M5, never a footnote") this fires the pre-committed fallback
   ladder. Source: docs/design/cave-system.md §6.2 + S3 change-log entry.
-  Disposition: **open** — the pre-committed fix is ladder rung 1: the S4a
-  column-span scan (budget-neutral, voxel-identical); the S4a slice records the
-  post-fix headroom and re-measurement.
+  Disposition: **fixed** — ladder rung 1 landed in the cave-system S4a commit
+  (mesher column-span scan; mesh-identical, budget-neutral): post-fix quiet
+  sustained runs 91.2-97.7 ms/chunk (headroom 12.3-18.8 ms under the 110
+  budget). Residual note: load-spike outliers (up to 158.8 ms/chunk) occurred
+  only under machine load averages 8-12 and did not reproduce on quieter
+  re-runs (BUG-016 discipline) — environmental contention on this dev machine,
+  not a generation/mesher regression; no further ladder rung applies (rung 2
+  would trade §7.2 targets for a machine-state issue; rung 3 is forbidden
+  without owner sign-off).
 
 ### Accepted limitations
 

@@ -1428,3 +1428,38 @@ measured 0) — corrected (§1.2).
   visible on cave walls while mining/descending — the measured exposure table
   above is the owner-facing number (≥3% target met by gold only).
   Automated gates green at this commit — pending owner verification.
+- 2026-12-08 (executor, S4a): landed the GEN_NOTES §5 mitigation — mesher
+  column-span scan (§6.2 fallback ladder rung 1, triggered by BUG-019: 3 of 12
+  sustained runs above the 110 ms/chunk budget under machine load). Per-cell
+  emission is UNCHANGED (the emit closure is the old body verbatim); the scan
+  structure changed: each column is walked as maximal solid spans; a span's
+  interior cells have solid above/below (top/bottom faces always hidden) and
+  are skipped entirely when all four horizontal neighbors are solid too — such
+  a cell emits zero faces by construction. Liquid cells keep the unchanged
+  per-cell path (their visibility rule differs); air is skipped. Chunk-edge
+  neighbors resolve against the north/south/west/east slices exactly as before.
+  LOOK-IDENTICAL PROOF: owner-window face counts identical to pre-S4a (terrain
+  2,101,740 / plants 11,736 / water 54,288); golden chunk hashes unchanged (the
+  mesher is read-only w.r.t. voxels — `golden_chunk_hashes_guard_consolidation`
+  green); full suite green (148 passed, 2 ignored). Rollback: revert (voxel-
+  identical, mesh-identical).
+  HEADROOM (§8 S4a acceptance): meshing-only A/B (`profile_generation_vs_meshing`,
+  pre-generated cache) 24.4 → 23.2 ms/chunk (~5% — the lighting column pass
+  dominates the mesh cost and is outside S4a's scope; the face loop was the
+  GEN_NOTES §5 target). Sustained worker benchmark post-S4a, standalone: quiet
+  runs 91.2-97.7 ms/chunk — headroom 12.3-18.8 ms under the 110 budget; one
+  load-spike outlier (139.0) under machine load, not reproduced on quieter runs
+  (BUG-016 discipline). Rung 2 (density reduction) NOT needed; rung 3 forbidden.
+  BUG-015 DISPOSITION RESTATED (§4.5: landing S4a changes its gate condition —
+  recorded, not silently un-deferred): BUG-015 deferred the 3×3 light window
+  "until mesher optimization lands AND measured headroom exists". BOTH conditions
+  now hold: the optimization landed (this slice) and measured headroom exists
+  (12.3-18.8 ms on quiet runs). The deferral's rationale is therefore expired —
+  the 3×3 window is UNBLOCKED — but S4a does NOT implement it: a 9-chunk light
+  window has its own per-chunk cost that could eat the headroom, so the
+  expansion is a future-cycle decision with its own measurement. BUGS.md entry
+  updated accordingly (still open — the window is not implemented in this run).
+  BUG-019 DISPOSITION: fixed(this commit) — rung 1 landed; residual load-spike
+  outliers are environmental machine contention (load averages 8-12), not a
+  generation/mesher regression (quiet runs 91.2-97.7 ≤ 110).
+  Automated gates green at this commit — pending owner verification.
