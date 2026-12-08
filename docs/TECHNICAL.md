@@ -12,6 +12,15 @@ must satisfy. Companion to `PRODUCT.md` (what/why) and `docs/ARCHITECTURE.md`
 
 ## Performance budgets (seeded from Dec 2026 measurements — propose targets)
 
+Rule (M5, post-mortem Dec 2026): **budgets state experience TARGETS, not current
+measurements.** A budget may change only via an appended change-log entry citing
+owner sign-off (a DECISIONS.md id). Any MEASURED stall or freeze above a target
+is a `docs/BUGS.md` defect entry — never a "known limitation" footnote without
+owner acceptance. The numbers below currently describe Dec 2026 measurements,
+not targets (post-mortem F4: an 80 ms freeze was "compliant" under "≤ ~100 ms");
+re-baselining them to true experience targets (e.g. main-thread stall ≤ 16 ms ≈
+one dropped frame at 60 fps) is an owner-signed change — pending.
+
 - Worker chunk build (generate + mesh): ≤ ~110 ms/chunk steady state
   (currently ~106 ms with caves, water, and AO; raised from 100 ms because the
   worker still outpaces every movement speed — fly-max ≈ 0.6 chunks/sec vs
@@ -73,3 +82,9 @@ must satisfy. Companion to `PRODUCT.md` (what/why) and `docs/ARCHITECTURE.md`
   walk/flight/shift-flight. Physics keeps the heightmap fallbacks for
   ungenerated chunks, now foot-aware in `walk_support` (never lifts more than
   one step, so no teleport to the surface).
+- Dec 2026 (post-mortem M5): budgets are targets, not descriptions. Any budget
+  change requires an appended change-log entry citing owner sign-off (a
+  DECISIONS.md id); a measured stall/freeze above target is a `docs/BUGS.md`
+  defect, never a "known limitation" footnote without owner acceptance. The
+  existing numbers still describe measurements; owner re-baselining to true
+  targets is pending.
