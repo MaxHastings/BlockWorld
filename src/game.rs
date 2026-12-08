@@ -12,6 +12,8 @@ pub const DAY_LENGTH_SECONDS: f32 = 600.0;
 const EYE_HEIGHT: f32 = 1.7;
 const PLAYER_RADIUS: f32 = 0.28;
 const MAX_STEP_HEIGHT: f32 = 1.0;
+/// Small vertical padding on the walking collision AABB above the head.
+const COLLISION_MARGIN: f32 = 0.1;
 const GRAVITY: f32 = 24.0;
 const JUMP_VELOCITY: f32 = 8.5;
 const WATER_GRAVITY: f32 = 5.0;
@@ -203,7 +205,9 @@ impl Game {
             self.position.y += self.vertical_velocity * dt;
             // Floor is the support below the feet (within step height), not the
             // column top, so caves and overhangs don't teleport the player up.
-            let feet_y = self.position.y - EYE_HEIGHT;
+            // The feet level is the pre-gravity one captured above: gravity drops
+            // the feet a fraction below the support each frame, which would push
+            // a one-block step's top past the step limit and make the climb fail.
             let floor =
                 self.terrain.walk_support(self.position.x, self.position.z, feet_y, MAX_STEP_HEIGHT)
                     + EYE_HEIGHT;
@@ -229,10 +233,33 @@ impl Game {
         (self.keys.contains(&positive) as i32 - self.keys.contains(&negative) as i32) as f32
     }
 
+    /// Whether the player's body (horizontal radius `PLAYER_RADIUS`, vertical
+    /// `feet_y .. feet_y + EYE_HEIGHT`) can occupy the destination. Collides
+    /// against actual solid voxels, not column tops, so caves and overhangs are
+    /// walkable (consolidation finding N1 / Step 3.2). A solid cell blocks only
+    /// when its top is above the step limit (so it cannot be auto-stepped) and
+    /// it is not above the head; liquids and air never block.
     fn can_occupy(&self, x: f32, z: f32, feet_y: f32) -> bool {
-        for dx in [-PLAYER_RADIUS, 0.0, PLAYER_RADIUS] {
-            for dz in [-PLAYER_RADIUS, 0.0, PLAYER_RADIUS] {
-                if self.terrain.ground_surface(x + dx, z + dz) > feet_y + MAX_STEP_HEIGHT {
+        let step_limit = feet_y + MAX_STEP_HEIGHT;
+        let head = feet_y + EYE_HEIGHT;
+        let min_bx = (x - PLAYER_RADIUS).floor() as i32;
+        let max_bx = (x + PLAYER_RADIUS).floor() as i32;
+        let min_bz = (z - PLAYER_RADIUS).floor() as i32;
+        let max_bz = (z + PLAYER_RADIUS).floor() as i32;
+        let min_by = feet_y.floor() as i32;
+        let max_by = (head + COLLISION_MARGIN).floor() as i32;
+        for bx in min_bx..=max_bx {
+            for bz in min_bz..=max_bz {
+                for by in min_by..=max_by {
+                    if !self.terrain.is_solid(bx, by, bz) {
+                        continue;
+                    }
+                    if (by + 1) as f32 <= step_limit {
+                        continue; // a step the floor lift carries over
+                    }
+                    if by as f32 > head {
+                        continue; // above the head
+                    }
                     return false;
                 }
             }
@@ -524,6 +551,113 @@ mod tests {
             (game.position.y - 12.7).abs() < 0.1,
             "player should land on the ground below; got y={}",
             game.position.y
+        );
+    }
+
+    // --- Voxel-body horizontal collision (consolidation Step 3.2 / finding N1) ---
+
+    #[test]
+    fn walking_horizontally_inside_a_cave_works() {
+        let mut game = cleared_game();
+        solid_layer(&mut game, 10); // floor
+        solid_layer(&mut game, 14); // ceiling, above the head
+        game.walking = true;
+        game.position = Vec3::new(32.5, 12.7, 32.5);
+        game.keys.insert(KeyCode::KeyW);
+        game.update(0.05);
+        assert!(
+            game.position.z < 32.5,
+            "player should walk inside the cave, not be blocked by the column top"
+        );
+    }
+
+    #[test]
+    fn walking_under_an_overhang_works() {
+        let mut game = cleared_game();
+        solid_layer(&mut game, 10); // ground
+        solid_layer(&mut game, 13); // overhang above the head
+        game.walking = true;
+        game.position = Vec3::new(32.5, 12.7, 32.5);
+        game.keys.insert(KeyCode::KeyW);
+        game.update(0.05);
+        assert!(
+            game.position.z < 32.5,
+            "player should walk under the overhang, not be blocked by it"
+        );
+    }
+
+    #[test]
+    fn a_two_block_wall_blocks() {
+        let mut game = cleared_game();
+        solid_layer(&mut game, 10); // floor
+        // A 2-block-tall wall across the path at z=30.
+        let voxels = game.terrain.chunk_voxels(0, 0);
+        for x in 0..CHUNK_SIZE {
+            voxels.set(x, 11, 30, Material::Stone as u8);
+            voxels.set(x, 12, 30, Material::Stone as u8);
+        }
+        game.walking = true;
+        game.position = Vec3::new(32.5, 12.7, 31.4); // just short of the wall
+        game.keys.insert(KeyCode::KeyW);
+        game.update(0.05);
+        assert!(
+            game.position.z > 31.0,
+            "a 2-block wall should block; got z={}",
+            game.position.z
+        );
+    }
+
+    #[test]
+    fn a_one_block_step_is_auto_climbed() {
+        let mut game = cleared_game();
+        let voxels = game.terrain.chunk_voxels(0, 0);
+        // Lower ground (z >= 31) at y=10; higher ground (z < 31) at y=11, a
+        // one-block step up.
+        for x in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                let floor_y = if z >= 31 { 10 } else { 11 };
+                voxels.set(x, floor_y, z, Material::Stone as u8);
+            }
+        }
+        game.walking = true;
+        game.position = Vec3::new(32.5, 12.7, 33.0); // feet 11, lower ground
+        game.keys.insert(KeyCode::KeyW);
+        for _ in 0..40 {
+            game.update(0.05);
+        }
+        assert!(
+            game.position.z < 31.0,
+            "player should cross onto the higher ground; got z={}",
+            game.position.z
+        );
+        assert!(
+            (game.position.y - 13.7).abs() < 0.2,
+            "player should stand at the higher ground level; got y={}",
+            game.position.y
+        );
+    }
+
+    #[test]
+    fn water_does_not_block_movement() {
+        let mut game = cleared_game();
+        solid_layer(&mut game, 10); // floor
+        // Fill the space above the floor with water (a liquid, never solid).
+        let voxels = game.terrain.chunk_voxels(0, 0);
+        for x in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                for y in 11..=13 {
+                    voxels.set(x, y, z, Material::Water as u8);
+                }
+            }
+        }
+        game.walking = true;
+        game.position = Vec3::new(32.5, 12.7, 32.5);
+        game.keys.insert(KeyCode::KeyW);
+        game.update(0.05);
+        assert!(
+            game.position.z < 32.5,
+            "water should not block movement; got z={}",
+            game.position.z
         );
     }
 }
