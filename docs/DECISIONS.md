@@ -182,3 +182,55 @@ below is recorded here and can be vetoed at any time.
     `SPEC_SHEET.md` (untracked, non-existent `BlockStorage`/`ChunkBlocks`
     architecture) was preserved in history in its own commit, then removed —
     recoverable via `git show`.
+
+## Post-mortem process fixes (Dec 2026)
+
+25. **Post-mortem accepted; process fixes M1–M7 applied.** The owner accepted
+    `docs/POSTMORTEM.md` (findings F1–F12; ranked menu M1–M7) and delegated
+    applying its process fixes. Applied: **M1** — banned "playtest-ready"/
+    "complete"/"done" declarations; every handover carries a two-column
+    headless/owner coverage table diffed against the QA.md checklist
+    (PROCESS.md DoD, QA.md); **M2** — `docs/OWNER_FEEDBACK.md` append-only
+    ledger, seeded with the three known playtest verdicts (OF-1..OF-3); no new
+    cycle begins without citing one; **M3** — `docs/BUGS.md` defect ledger with
+    mandatory disposition, seeded with every open item found (README known
+    limitations, MASTER_PLAN deferrals, unfixed post-mortem findings F2/F7/F8,
+    the CI failures); **M4** — verification floor (QA.md): feature→test mapping
+    with countable draw seams before a cycle starts, full-domain invariant
+    sweeps, ≥1 real-owner-world scenario per pillar; **M5** — budgets are
+    targets, not descriptions (TECHNICAL.md); a measured stall/freeze is a
+    BUGS.md defect, never a "known limitation" footnote without owner
+    acceptance; **M6** — critic pass required before any cycle handover
+    (PROCESS.md Orchestration); **M7** — declared CI run locally at every
+    handover (QA.md), after the cleanup below.
+
+26. **Owner pre-delegation of the selection.** For this run, the owner
+    pre-delegated the decision to apply the post-mortem's process fixes
+    autonomously — no further owner input. Recorded here per the PROCESS.md
+    rule that chat decisions get written into the owning doc.
+
+27. **Owner waiver of owner-touchpoint gates — CURRENT CAVE RUN ONLY.** The
+    owner waived the owner-touchpoint gates for the current cave work run
+    only: the M2 citation gate (the run starts from the halted state plus
+    `docs/POSTMORTEM.md`, not a new owner playtest verdict — recorded in
+    `docs/OWNER_FEEDBACK.md`, "Waiver on record") and the owner review
+    touchpoint for this run's process changes. The waiver does not generalize:
+    every subsequent cycle must cite an OWNER_FEEDBACK entry and pass the
+    owner-touchpoint gates.
+
+28. **CI cleanup outcome.** `cargo fmt --all -- --check` was failing (drift
+    across 17 files — larger than the post-mortem's 5-site sample); fmt applied
+    mechanically in commit `6f23b53`; the check now exits 0. `cargo clippy
+    --locked --all-targets -- -D warnings` was failing (25 errors on the test
+    target); all tracked-code lints fixed mechanically in commit `b0965d0`:
+    range-contains rewrites, is_multiple_of rewrites, iterator rewrites of the
+    needless_range_loop sites, as_chunks rewrites, and an unnecessary_unwrap
+    restructure — behavior-neutral, proven by the green suite (140 passed, 2
+    ignored) at every commit. Four too_many_arguments sites carry documented
+    `#[allow]`s (BUG-017, open — the proper fix is a signature refactor). One
+    clippy error remains in untracked `examples/cave_probe.rs` (BUG-018, open —
+    guardrail forbade touching the file; note `cargo fmt --all` reformatted it
+    as an unavoidable side effect, uncommitted, semantics-preserving). One
+    transient test failure was observed during the cleanup gate and did not
+    reproduce on two reruns (BUG-016, open). fmt passes; clippy passes on all
+    tracked code.
