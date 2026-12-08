@@ -609,8 +609,8 @@ silently under-counts entrance shafts — S3 acceptance includes that update
 
 | Feature (PRODUCT pillar) | PROVEN headlessly (named seam) | OWNER-ONLY |
 | --- | --- | --- |
-| Connected cave networks (Discovery) | probe component histogram + pocket fraction ≤5%; `cave_porosity_stays_in_range` (3–12%); new `cave_connectivity_targets_hold` (flood-fill counts) | tunnel/room character reads classic |
-| Surface entrances exist (Discovery/Readability) | probe entrance counter > 0; new `cave_entrances_exist_at_owner_seed` (countable: ≥1 opening in owner window) | openings visible at a glance |
+| Connected cave networks (Discovery) | probe component histogram + pocket fraction ≤5% (probe-measured target annotations — the pocket fraction is probe-gated, not a cargo test; no automated test gates it); `cave_porosity_stays_in_range` (3–12% standing guard); reachability flood-fill gated by the probe `--gate-reachability` (≥15%, §7.2 — restored as a real gate, DECISIONS #31 amendment) | tunnel/room character reads classic |
+| Surface entrances exist (Discovery/Readability) | `entrance_openings_are_thinned_and_breach_the_surface` (asserts entrances > 0 on the owner and seed-42 windows + per-chunk thinning) + the two-sided probe band gate `--gate-entrances` | openings visible at a glance |
 | Walk into a cave on foot (Discovery) | new `real_terrain_walk_into_cave_from_entrance` (owner seed: deterministically find an entrance **within 64 columns of the owner's shaft box** — if none exists in the window the test FAILS loudly, it does not search wider or pass vacuously; walk-sim descent through the entrance, handle §4.6 cases (a)/(b)/(c); master-plan Step 2c pattern); existing `walking_in_a_cave_rests_on_the_cave_floor` etc. stay green (synthetic `cleared_game` — generation-independent) | the walk itself feels right |
 | Entrance light shafts (Readability) | `light_probe` value seam: entrance cell sky > 0, strictly decaying with depth (new test); NOT naga syntax | shaft visibly bright at noon, interior dim not black |
 | Cave darkness + torches | existing `light_probe_surface_bright_underground_dark`, `light_probe_near_torch_is_lit`; FLOOR_LEVEL naga validity (syntax only — presence NOT claimed from it) | dim silhouette, torch feel |
@@ -621,6 +621,17 @@ silently under-counts entrance shafts — S3 acceptance includes that update
 | Chunk-boundary seamlessness | new cave-level border-pair test (below-crust air pairs across every internal border) + `generation_order_does_not_change_voxels` (**new** test — does not exist today; forward/reverse/shuffled order sweep) | none |
 | Bedrock intact | existing `bedrock_floor_is_unbreakable` + full-window floor-layer sweep | none |
 | Edits replay on new terrain (Tamperability) | existing `real_terrain_pocket_lands_on_floor` re-run at S3 with the §4.6 disposition rule (keep green, or rewrite assertions to the new contract with justification — never delete); `same_seed_produces_same_voxels` green | pocket may open into a cave |
+
+**Citation correction (critic FINDING 4, re-tune pass):** the design-time test
+names `cave_entrances_exist_at_owner_seed` and `cave_connectivity_targets_hold`
+were never created. The rows above cite the tests and probe gates that actually
+carry the contracts: entrance existence is carried by
+`entrance_openings_are_thinned_and_breach_the_surface` (asserts entrances > 0 on
+the owner and seed-42 windows) + the two-sided `--gate-entrances` probe gate;
+the pocket fraction is probe-measured (probe-gated target annotation, no cargo
+test gates it); reachability is the restored `--gate-reachability` gate
+(DECISIONS #31 amendment). The handover coverage table must cite these real
+names, not the design-time ones.
 
 ### 7.2 Connectivity / entrance acceptance targets (probe-measured, set from this design)
 
@@ -1344,8 +1355,12 @@ measured 0) — corrected (§1.2).
   4-8% design band. `cave_porosity_stays_in_range` cave-cell bound updated to
   `y <= height` per the §7.1 caveat (range unchanged 3-12%), green.
   LIGHTING (§4.4 value seam): `entrance_light_shafts_admit_skylight_and_decay`
-  green — 122 dry entrances sky-lit at their openings (FULL_SKY), 1,104 buried
-  cave decay seams lit-but-attenuated (0 < sky < 15); dry entrances only (the
+  green — 169 dry entrances sky-lit at their openings (FULL_SKY), 1,496 buried
+  cave decay seams lit-but-attenuated (0 < sky < 15) [figures corrected from
+  the originally recorded 122/1,104 per critic FINDING 2: those read as
+  mid-tuning measurements; 169/1,496 is the test's actual output on the
+  committed S3 code at HEAD-before-the-breach-20 re-tune, re-verified by
+  running the test]; dry entrances only (the
   §4.4 shaft case; submerged openings are water-attenuated §4.2). Decay seams
   are checked only for neighbours whose own five-chunk window is fully
   generated (BUG-001 accepted limitation at window edges).
@@ -1759,5 +1774,23 @@ measured 0) — corrected (§1.2).
   unaltered (post-mortem honesty rule: the correction is itemized, not
   buried). The probe's ravine-detection comment is refreshed (shafts ≤ 21 deep
   at breach 20 + surface; detection re-verified unchanged: 5/32 regions,
-  gates (a)+(b) PASS, exit 0). CI re-run green at this commit — see the suite
-  count in the commit.
+  gates (a)+(b) PASS, exit 0). CI re-run green at this commit: fmt/clippy/build
+  exit 0 (third-party `block` notice exempt); test --release 149 passed, 2
+  ignored. Automated gates green — pending owner verification.
+- 2026-12-08 (re-tune agent, critic-flagged doc fixes): FINDING 2 — the S3
+  change-log entry's lighting figures corrected from the recorded 122/1,104 to
+  the test's actual output 169/1,496 (`entrance_light_shafts_admit_skylight_and_decay`,
+  re-run and verified at HEAD-before-the-breach-20 re-tune; the recorded
+  figures read as mid-tuning measurements — the test code and owner-window
+  generation are unchanged S3 → HEAD, so the record could not have come from
+  the committed S3 code). FINDING 4 — the §7.1 coverage-table citations
+  corrected: the design-time names `cave_entrances_exist_at_owner_seed` /
+  `cave_connectivity_targets_hold` were never created; the rows now cite the
+  real carriers — entrance existence: `entrance_openings_are_thinned_and_breach_the_surface`
+  (asserts entrances > 0 on the owner and seed-42 windows) + the two-sided
+  `--gate-entrances` probe gate; pocket fraction: probe-measured (probe-gated
+  target annotation, no cargo test gates it); reachability: the restored
+  `--gate-reachability` gate (DECISIONS #31 amendment). A correction note
+  under the §7.1 table records this; the handover coverage table cites these
+  real names. Docs-only change; CI re-run green at this commit. Automated
+  gates green — pending owner verification.
