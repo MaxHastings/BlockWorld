@@ -167,7 +167,11 @@ fn run() -> Result<(), String> {
 
                                             // Remove the voxel, except the unbreakable bedrock floor.
                                             use crate::terrain::voxels::{AIR, is_bedrock};
-                                            if !is_bedrock(game.terrain.voxel_at(bx, by, bz)) {
+                                            let current = game.terrain.voxel_at(bx, by, bz);
+                                            if !is_bedrock(current) {
+                                                renderer.spawn_break_particles(
+                                                    bx, by, bz, current as u32,
+                                                );
                                                 game.terrain.set_voxel(bx, by, bz, AIR);
 
                                                 mark_edited_chunks(&mut renderer, bx, bz);

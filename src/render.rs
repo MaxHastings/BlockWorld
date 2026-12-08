@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use bytemuck::Zeroable;
+use glam::Vec3;
 use wgpu::util::DeviceExt;
 use winit::window::Window;
 
@@ -14,6 +15,7 @@ mod shadows;
 mod sky;
 
 use crate::game::Game;
+use crate::terrain::light::FULL_SKY;
 use crate::terrain::material::{BlockClass, Material, ShadowPolicy, WIND_AMPLITUDE};
 use crate::terrain::mesh::Vertex;
 use crate::terrain::Terrain;
@@ -36,6 +38,8 @@ pub struct Renderer {
     sky_bind_group: wgpu::BindGroup,
     uniform_buffer: wgpu::Buffer,
     held_buffer: wgpu::Buffer,
+    particle_buffer: wgpu::Buffer,
+    particles: Vec<Particle>,
     shadow_map: ShadowMap,
     depth_view: wgpu::TextureView,
     chunks: ChunkCache,
@@ -60,6 +64,29 @@ struct GpuPending {
 }
 
 impl Renderer {
+    /// Spawn a burst of break particles for a broken block.
+    pub fn spawn_break_particles(&mut self, x: i32, y: i32, z: i32, material: u32) {
+        for index in 0..14 {
+            if self.particles.len() >= MAX_PARTICLES {
+                break;
+            }
+            let hash = (index as u32).wrapping_mul(0x9E3779B1)
+                ^ (x as u32).wrapping_mul(0x85EBCA6B)
+                ^ (y as u32).wrapping_mul(0xC2B2AE35)
+                ^ (z as u32).wrapping_mul(0x27D4EB2F);
+            let angle = (hash % 360) as f32 * std::f32::consts::PI / 180.0;
+            let speed = 1.5 + (((hash >> 8) % 100) as f32) / 40.0;
+            let upward = 2.0 + (((hash >> 16) % 100) as f32) / 50.0;
+            self.particles.push(Particle {
+                position: Vec3::new(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5),
+                velocity: Vec3::new(angle.cos() * speed, upward, angle.sin() * speed),
+                age: 0.0,
+                lifetime: 0.45 + (((hash >> 24) % 100) as f32) / 400.0,
+                material,
+            });
+        }
+    }
+
     pub async fn new(window: Arc<Window>, profile: bool) -> Result<Self, String> {
         let size = window.inner_size();
         #[cfg(target_os = "windows")]
@@ -177,6 +204,12 @@ impl Renderer {
         let held_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("held block buffer"),
             size: 18 * std::mem::size_of::<Vertex>() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let particle_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("break particle buffer"),
+            size: (MAX_PARTICLES * 6 * std::mem::size_of::<Vertex>()) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -562,6 +595,8 @@ impl Renderer {
             sky_bind_group,
             uniform_buffer,
             held_buffer,
+            particle_buffer,
+            particles: Vec::new(),
             shadow_map,
             depth_view,
             chunks: ChunkCache::new(profile)
@@ -779,6 +814,51 @@ impl Renderer {
                     pass.draw(0..mesh.vertex_count, 0..1);
                 }
             }
+            // Break particles: simulated camera-facing quads.
+            let particle_dt = elapsed.min(0.05);
+            let mut alive: Vec<Particle> = Vec::with_capacity(self.particles.len());
+            for mut particle in std::mem::take(&mut self.particles) {
+                particle.age += particle_dt;
+                if particle.age < particle.lifetime {
+                    alive.push(particle);
+                }
+            }
+            self.particles = alive;
+            if !self.particles.is_empty() {
+                let forward = game.forward();
+                let right = forward.cross(Vec3::Y).normalize_or_zero();
+                let up = right.cross(forward).normalize_or_zero();
+                let mut particle_verts: Vec<Vertex> = Vec::with_capacity(self.particles.len() * 6);
+                for particle in &mut self.particles {
+                    particle.velocity.y -= 12.0 * particle_dt;
+                    particle.position += particle.velocity * particle_dt;
+                    let size = 0.11 * (1.0 - particle.age / particle.lifetime);
+                    let corners = [
+                        particle.position + right * size + up * size,
+                        particle.position + right * size - up * size,
+                        particle.position - right * size - up * size,
+                        particle.position - right * size + up * size,
+                    ];
+                    let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+                    for i in [0usize, 1, 2, 0, 2, 3] {
+                        particle_verts.push(Vertex::new(
+                            corners[i].to_array(),
+                            [0.0, 1.0, 0.0],
+                            uv[i],
+                            particle.material,
+                            FULL_SKY as u32,
+                            3.0,
+                        ));
+                    }
+                }
+                self.queue.write_buffer(
+                    &self.particle_buffer,
+                    0,
+                    bytemuck::cast_slice(&particle_verts),
+                );
+                pass.set_vertex_buffer(0, self.particle_buffer.slice(..));
+                pass.draw(0..particle_verts.len() as u32, 0..1);
+            }
             pass.set_pipeline(&self.water_pipeline);
             for mesh in self.chunks.water_meshes() {
                 if mesh.in_visible_range(game.position)
@@ -909,6 +989,16 @@ fn push_face(
         vertices.push(Vertex::new(corners[i], normal, uv[i], material, 0, 3.0));
     }
 }
+
+struct Particle {
+    position: Vec3,
+    velocity: Vec3,
+    age: f32,
+    lifetime: f32,
+    material: u32,
+}
+
+const MAX_PARTICLES: usize = 512;
 
 #[cfg(test)]
 mod shader_tests {

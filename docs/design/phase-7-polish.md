@@ -68,9 +68,9 @@ buffer structure, render passes).
 - [x] S1: per-vertex ambient occlusion (worker budget raised to 110 ms with
       rationale — see change log)
 - [x] S2: held-block viewmodel (isometric icon, lower-right, follows hotbar)
-- [ ] S3: block-break particles
-- [ ] S4: water surface motion (defer if capacity runs out)
-- [ ] S5: README + docs updates
+- [x] S3: block-break particles
+- [ ] S4: water surface motion — DEFERRED (capacity rule; first follow-up after playtest)
+- [x] S5: README + docs updates
 
 ## Parallelization
 
@@ -95,3 +95,7 @@ All class S → serial, orchestrator-owned.
   corner (vs_held/fs_held, depth-always pass, face shading from normals);
   texture follows the hotbar via `side_material`; cutout materials (leaves,
   torch) alpha-test correctly. 73 tests green.
+- Dec 2026: S3 complete. Break bursts: 14 camera-facing quads per broken
+  block, hash-driven velocities, gravity + lifetime, fixed 512-particle pool
+  drawn in the terrain pass. S4 (water motion) deferred by the capacity rule —
+  first follow-up after the product-owner playtest. S5 done via these docs.
