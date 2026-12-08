@@ -63,10 +63,12 @@ fn run() -> Result<(), String> {
             Ok(None) => {}
             Err(error) => eprintln!("World file ignored: {error}"),
         }
-    } else if let Err(error) = World::rotate_aside(&world_path, seed.unwrap()) {
-        // --seed runs a world other than the persisted one, whose file would
-        // be overwritten on quit; preserve it now (crash safety).
-        eprintln!("{error}");
+    } else if let Some(seed) = seed {
+        if let Err(error) = World::rotate_aside(&world_path, seed) {
+            // --seed runs a world other than the persisted one, whose file would
+            // be overwritten on quit; preserve it now (crash safety).
+            eprintln!("{error}");
+        }
     }
     if let Some(path) = &viewpoint {
         if path.exists() {

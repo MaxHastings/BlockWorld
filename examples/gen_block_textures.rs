@@ -42,7 +42,7 @@ fn log_side(base: [u8; 3], streak: [u8; 3], seed: u32) -> RgbaImage {
         for x in 0..SIZE {
             let column = (hash(x, 7, seed) % 12) as i32 - 6;
             let delta = column + jitter(x, y, seed, 3);
-            let color = if hash(x, y, seed) % 7 == 0 {
+            let color = if hash(x, y, seed).is_multiple_of(7) {
                 streak
             } else {
                 shade(base, delta)
@@ -62,7 +62,7 @@ fn log_top(base: [u8; 3], ring: [u8; 3], seed: u32) -> RgbaImage {
             let dx = x as f32 - center;
             let dy = y as f32 - center;
             let distance = (dx * dx + dy * dy).sqrt();
-            let color = if (distance / 2.0) as u32 % 2 == 0 {
+            let color = if ((distance / 2.0) as u32).is_multiple_of(2) {
                 base
             } else {
                 ring
@@ -97,7 +97,8 @@ fn birch_side(seed: u32) -> RgbaImage {
     let mut image = RgbaImage::new(SIZE, SIZE);
     for y in 0..SIZE {
         for x in 0..SIZE {
-            let lenticel = hash(x / 2, y, seed) % 6 == 0 && hash(x, y, seed + 3) % 3 == 0;
+            let lenticel =
+                hash(x / 2, y, seed).is_multiple_of(6) && hash(x, y, seed + 3).is_multiple_of(3);
             let color = if lenticel {
                 dark
             } else {
@@ -117,7 +118,7 @@ fn torch(seed: u32) -> RgbaImage {
             let mut color = [0u8; 3];
             let mut alpha = 0u8;
             if (7..=8).contains(&x) && y >= 8 {
-                color = if hash(x, y, seed) % 4 == 0 {
+                color = if hash(x, y, seed).is_multiple_of(4) {
                     [104, 76, 44]
                 } else {
                     [128, 96, 56]

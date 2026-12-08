@@ -318,6 +318,7 @@ fn occludes(window: &[[&ChunkVoxels; 3]; 3], origin_x: i32, origin_z: i32, cell:
 
 /// Per-corner ambient occlusion: three opaque neighbors in the face's
 /// neighbor plane darken a corner (0..3 levels, 3 = fully open).
+#[allow(clippy::too_many_arguments)] // signature refactor tracked: BUGS.md BUG-017
 fn face_ao(
     window: &[[&ChunkVoxels; 3]; 3],
     origin_x: i32,

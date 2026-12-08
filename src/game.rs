@@ -1613,7 +1613,7 @@ mod tests {
             }
             frame += 1;
             assert!(frame < 2_000_000, "the player never landed in the shaft");
-            if frame % 10_000 == 0 {
+            if frame.is_multiple_of(10_000) {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         }
@@ -1681,7 +1681,7 @@ mod tests {
             }
             frame += 1;
             assert!(frame < 2_000_000, "the chunk never arrived");
-            if frame % 10_000 == 0 {
+            if frame.is_multiple_of(10_000) {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         }

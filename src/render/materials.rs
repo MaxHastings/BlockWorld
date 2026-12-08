@@ -102,11 +102,11 @@ fn downsample(source: &[u8], size: u32, preserve_coverage: Option<f32>) -> Vec<u
         for x in 0..next_size {
             let mut alpha = 0.0;
             let mut color = [0.0; 3];
-            for dy in 0..4 {
-                for dx in 0..4 {
+            for (dy, filter_y) in FILTER.iter().enumerate() {
+                for (dx, filter_x) in FILTER.iter().enumerate() {
                     let source_x = (x as i32 * 2 + dx as i32 - 1).rem_euclid(size as i32) as u32;
                     let source_y = (y as i32 * 2 + dy as i32 - 1).rem_euclid(size as i32) as u32;
-                    let weight = FILTER[dx] * FILTER[dy];
+                    let weight = filter_x * filter_y;
                     let index = ((source_y * size + source_x) * 4) as usize;
                     let a = source[index + 3] as f32 / 255.0;
                     alpha += a * weight;
@@ -135,7 +135,12 @@ fn downsample(source: &[u8], size: u32, preserve_coverage: Option<f32>) -> Vec<u
 }
 
 fn alpha_coverage(rgba: &[u8]) -> f32 {
-    let covered = rgba.chunks_exact(4).filter(|pixel| pixel[3] >= 128).count();
+    let covered = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|pixel| pixel[3] >= 128)
+        .count();
     covered as f32 / (rgba.len() / 4) as f32
 }
 
@@ -145,7 +150,9 @@ fn preserve_alpha_coverage(rgba: &mut [u8], target: f32) {
     for _ in 0..12 {
         let scale = (low + high) * 0.5;
         let coverage = rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|pixel| (pixel[3] as f32 * scale).min(255.0) >= 128.0)
             .count() as f32
             / (rgba.len() / 4) as f32;
@@ -155,7 +162,7 @@ fn preserve_alpha_coverage(rgba: &mut [u8], target: f32) {
             high = scale;
         }
     }
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0.iter_mut() {
         pixel[3] = (pixel[3] as f32 * high).min(255.0) as u8;
     }
 }

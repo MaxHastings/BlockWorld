@@ -34,6 +34,7 @@ pub(super) struct SceneFrame {
 }
 
 impl SceneFrame {
+    #[allow(clippy::too_many_arguments)] // signature refactor tracked: BUGS.md BUG-017
     pub fn new(
         position: Vec3,
         forward: Vec3,

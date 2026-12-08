@@ -130,7 +130,7 @@ impl World {
                     // valid; anything else would silently fall back to Stone.
                     let known_material =
                         material == voxels::AIR || u32::from(material) < Material::ALL.len() as u32;
-                    if !known_material || y < voxels::WORLD_FLOOR || y >= voxels::WORLD_CEIL {
+                    if !known_material || !(voxels::WORLD_FLOOR..voxels::WORLD_CEIL).contains(&y) {
                         return Err("edit out of range".to_string());
                     }
                     edits.insert((x, y, z), material);

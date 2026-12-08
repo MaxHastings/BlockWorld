@@ -1110,11 +1110,11 @@ mod tests {
                             let found = voxels.get(x, y, z);
                             if found == coal_id {
                                 coal += 1;
-                                assert!(y >= voxels::WORLD_FLOOR && y <= SEA_LEVEL + 24);
+                                assert!((voxels::WORLD_FLOOR..=SEA_LEVEL + 24).contains(&y));
                             } else if found == iron_id {
                                 assert!(y <= SEA_LEVEL);
                             } else if found == diamond_id {
-                                assert!(y >= voxels::WORLD_FLOOR && y <= SEA_LEVEL - 112);
+                                assert!((voxels::WORLD_FLOOR..=SEA_LEVEL - 112).contains(&y));
                             }
                         }
                     }

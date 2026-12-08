@@ -45,12 +45,9 @@ impl ChunkVoxels {
     /// Get the material at world Y (local x,z).
     #[inline]
     pub fn get(&self, x: i32, y: i32, z: i32) -> u8 {
-        if x < 0
-            || x >= CHUNK_SIZE
-            || y < WORLD_FLOOR
-            || y >= WORLD_CEIL
-            || z < 0
-            || z >= CHUNK_SIZE
+        if !(0..CHUNK_SIZE).contains(&x)
+            || !(WORLD_FLOOR..WORLD_CEIL).contains(&y)
+            || !(0..CHUNK_SIZE).contains(&z)
         {
             return AIR;
         }
@@ -61,12 +58,9 @@ impl ChunkVoxels {
     /// Set the material at world Y (local x,z).
     #[inline]
     pub fn set(&mut self, x: i32, y: i32, z: i32, material: u8) {
-        if x < 0
-            || x >= CHUNK_SIZE
-            || y < WORLD_FLOOR
-            || y >= WORLD_CEIL
-            || z < 0
-            || z >= CHUNK_SIZE
+        if !(0..CHUNK_SIZE).contains(&x)
+            || !(WORLD_FLOOR..WORLD_CEIL).contains(&y)
+            || !(0..CHUNK_SIZE).contains(&z)
         {
             return;
         }
@@ -207,7 +201,7 @@ struct SurfaceRule {
 fn surface_rule(column: &Column, height: i32) -> SurfaceRule {
     let rock = matches!(column.ground, Ground::Rock { .. });
     let desert = column.biome == Biome::Desert && !rock;
-    let beach = !rock && !desert && height >= SEA_LEVEL - 3 && height <= SEA_LEVEL + 2;
+    let beach = !rock && !desert && (SEA_LEVEL - 3..=SEA_LEVEL + 2).contains(&height);
     let submerged = height < SEA_LEVEL;
     let sandy = desert || beach || (submerged && !rock);
 
@@ -388,6 +382,7 @@ fn carve_caves(
     }
 }
 
+#[allow(clippy::too_many_arguments)] // signature refactor tracked: BUGS.md BUG-017
 fn trilinear(
     c000: f64,
     c100: f64,
@@ -460,6 +455,7 @@ fn place_ores(voxels: &mut ChunkVoxels, terrain: &Terrain, chunk_x: i32, chunk_z
     }
 }
 
+#[allow(clippy::too_many_arguments)] // signature refactor tracked: BUGS.md BUG-017
 fn place_blob(
     voxels: &mut ChunkVoxels,
     lx: i32,
@@ -582,7 +578,7 @@ mod tests {
             for z in (-512..512).step_by(7) {
                 let h = terrain.height_at(x, z);
                 assert!(
-                    h >= WORLD_FLOOR && h < WORLD_CEIL,
+                    (WORLD_FLOOR..WORLD_CEIL).contains(&h),
                     "height {h} at ({x}, {z}) outside voxel world"
                 );
             }

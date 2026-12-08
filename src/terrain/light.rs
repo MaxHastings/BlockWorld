@@ -187,7 +187,7 @@ pub fn compute<'a>(
             let Some((ci, lx, lz)) = window.locate(nx, nz) else {
                 continue;
             };
-            if ny < WORLD_FLOOR || ny >= WORLD_CEIL {
+            if !(WORLD_FLOOR..WORLD_CEIL).contains(&ny) {
                 continue;
             }
             let material = window.chunks[ci].get(lx, ny, lz);
@@ -234,7 +234,7 @@ pub fn compute<'a>(
             let Some((nci, nlx, nlz)) = window.locate(nx, nz) else {
                 continue;
             };
-            if ny < WORLD_FLOOR || ny >= WORLD_CEIL {
+            if !(WORLD_FLOOR..WORLD_CEIL).contains(&ny) {
                 continue;
             }
             if window.chunks[nci].get(nlx, ny, nlz) != AIR {
