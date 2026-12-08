@@ -91,3 +91,14 @@ All slices are class S (coupled generation/physics/render) → serial, orchestra
   shortens visibility. 62 tests green, clean smoke launch. Worker perf re-measured
   at 88.6 ms/chunk over the 25-chunk ring (74.9 before water; budget 100 ms —
   margin is thin; mesher scan optimization is now a prerequisite for Phase 4 caves).
+- Dec 2026 (consolidation Step 2.1): sea-level-aware surface rules. The ocean
+  floor was grass/dirt below the beach band (finding a). `fill_column`'s material
+  decision is centralized in one `surface_rule` (voxels.rs) that is sea-level
+  aware: submerged non-rock columns now get a Sand surface + Sand subsoil
+  (ocean floor sand→stone, GEN_NOTES §2). Beach band [-3, +2] and desert stay
+  sand; rock/snow/above-sea-level grass unchanged; submerged rock stays rock.
+  `classify`/`Biome` unchanged (ocean stays a derived band). Golden dry-chunk
+  hashes unchanged; ocean-chunk hashes changed intentionally (documented delta).
+  New test: no GrassTop/Snow at y ≤ sea level and every submerged non-rock column
+  sandy across a 3×3 ocean region (22106 columns). Worker perf 106.4 ms/chunk
+  (budget 110). DECISIONS #12.

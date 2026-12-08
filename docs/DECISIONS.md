@@ -50,3 +50,11 @@ below is recorded here and can be vetoed at any time.
     closes the data-loss path (consolidation finding (b)/N11): the previous
     world's seed and edits always survive a seed switch. Same-seed viewpoint
     applies keep edits and write no backup.
+
+12. **Ocean-floor surface rule.** Submerged non-rock columns (height below
+    `SEA_LEVEL`) get a Sand surface and Sand subsoil, so ocean floors read as
+    sand→stone per GEN_NOTES §2 instead of the previous grass/dirt. The surface
+    decision is centralized in one sea-level-aware `surface_rule` (voxels.rs).
+    The beach band `[-3, +2]` and deserts stay sand; rock, snow, and
+    above-sea-level grass are unchanged. Submerged rock columns keep their rock
+    surface (outcrops stay rock). Gravel ocean-floor patches are deferred.

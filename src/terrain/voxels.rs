@@ -1,7 +1,7 @@
 //! Voxel world data: each chunk owns a 3D grid of material IDs.
 //! The world IS the voxels; there's no heightmap overlay.
 
-use super::map::Column;
+use super::map::{Biome, Column, Ground};
 use super::material::{BlockClass, Material};
 use super::{Terrain, CHUNK_SIZE, SEA_LEVEL};
 
@@ -164,6 +164,44 @@ pub fn generate_chunk(terrain: &Terrain, chunk_x: i32, chunk_z: i32) -> ChunkVox
     voxels
 }
 
+/// What a column's surface and subsoil look like (see `surface_rule`).
+#[derive(Clone, Copy)]
+struct SurfaceRule {
+    /// Top block material (placed at `y == height`).
+    surface: Material,
+    /// Subsoil material for the band below the surface.
+    soil: Material,
+}
+
+/// The single surface-rule decision point: what a column's top block and
+/// subsoil are, given biome, sea level, and height (consolidation finding f).
+///
+/// Sea-level aware. Sandy columns — desert, the beach band around sea level,
+/// and submerged non-rock ocean floors — get a sand surface and sand subsoil,
+/// matching GEN_NOTES §2's ocean "sand→stone" surface. Everything else keeps
+/// its classified ground: grass over dirt, snow, or exposed rock. Rock columns
+/// report their base stone here; the caller swaps in andesite where the warp
+/// noise says so. Gravel ocean-floor patches are deferred.
+fn surface_rule(column: &Column, height: i32) -> SurfaceRule {
+    let rock = matches!(column.ground, Ground::Rock { .. });
+    let desert = column.biome == Biome::Desert && !rock;
+    let beach = !rock && !desert && height >= SEA_LEVEL - 3 && height <= SEA_LEVEL + 2;
+    let submerged = height < SEA_LEVEL;
+    let sandy = desert || beach || (submerged && !rock);
+
+    let surface = if sandy {
+        Material::Sand
+    } else {
+        match column.ground {
+            Ground::Grass { .. } => Material::GrassTop,
+            Ground::Snow => Material::Snow,
+            Ground::Rock { .. } => Material::Stone,
+        }
+    };
+    let soil = if sandy { Material::Sand } else { Material::Dirt };
+    SurfaceRule { surface, soil }
+}
+
 fn fill_column(
     voxels: &mut ChunkVoxels,
     terrain: &Terrain,
@@ -173,47 +211,30 @@ fn fill_column(
     wz: i32,
     column: &Column,
 ) -> i32 {
-    use super::map::{Biome, Ground};
-
     let height = column.height.clamp(WORLD_FLOOR, WORLD_CEIL - 1);
-    let (soil_depth, rock) = match column.ground {
-        Ground::Grass { soil_depth } => (soil_depth as i32, false),
-        Ground::Snow => (0, false),
-        Ground::Rock { .. } => (0, true),
+    let rock = matches!(column.ground, Ground::Rock { .. });
+    let soil_depth = match column.ground {
+        Ground::Grass { soil_depth } => soil_depth as i32,
+        _ => 0,
     };
-    let desert = column.biome == Biome::Desert && !rock;
-    let beach = !rock
-        && !desert
-        && height >= SEA_LEVEL - 3
-        && height <= SEA_LEVEL + 2;
-    let sandy = desert || beach;
+    let rule = surface_rule(column, height);
     let andesite_warp = terrain.andesite_warp(wx, wz);
 
     for y in WORLD_FLOOR..=height {
         let material = if y == WORLD_FLOOR {
             Material::Bedrock as u8
         } else if y == height {
-            if sandy {
-                Material::Sand as u8
-            } else {
-                match column.ground {
-                    Ground::Grass { .. } => Material::GrassTop as u8,
-                    Ground::Snow => Material::Snow as u8,
-                    Ground::Rock { .. } => {
-                        if terrain.andesite_at_warp(wx, y, wz, andesite_warp) {
-                            Material::Andesite as u8
-                        } else {
-                            Material::Stone as u8
-                        }
-                    }
+            if rock {
+                if terrain.andesite_at_warp(wx, y, wz, andesite_warp) {
+                    Material::Andesite as u8
+                } else {
+                    Material::Stone as u8
                 }
+            } else {
+                rule.surface as u8
             }
         } else if !rock && y > height - soil_depth {
-            if sandy {
-                Material::Sand as u8
-            } else {
-                Material::Dirt as u8
-            }
+            rule.soil as u8
         } else if terrain.andesite_at_warp(wx, y, wz, andesite_warp) {
             Material::Andesite as u8
         } else {

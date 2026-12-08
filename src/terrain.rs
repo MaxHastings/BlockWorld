@@ -512,6 +512,62 @@ mod tests {
         assert_eq!(voxels.get(lxs, height + 1, lzs), material::Material::Water as u8);
     }
 
+    /// Ocean floors are sandy (consolidation Step 2.1 / finding a): no GrassTop
+    /// or Snow at or below sea level anywhere, and every submerged non-rock
+    /// column has a Sand surface. Scans the 3×3 chunk region around a fully
+    /// submerged ocean chunk at seed 42.
+    #[test]
+    fn ocean_floors_are_sandy_and_free_of_grass_and_snow() {
+        let mut terrain = Terrain::with_seed(42);
+        let center_x = -3;
+        let center_z = 3;
+        let mut submerged_checked = 0;
+        for cx in (center_x - 1)..=(center_x + 1) {
+            for cz in (center_z - 1)..=(center_z + 1) {
+                terrain.chunk_voxels(cx, cz);
+                let voxels = terrain.get_voxels(cx, cz).unwrap();
+                let origin_x = cx * CHUNK_SIZE;
+                let origin_z = cz * CHUNK_SIZE;
+                for x in 0..CHUNK_SIZE {
+                    for z in 0..CHUNK_SIZE {
+                        let wx = origin_x + x;
+                        let wz = origin_z + z;
+                        let column = map::column_at(&terrain, wx, wz);
+                        let height =
+                            column.height.clamp(voxels::WORLD_FLOOR, voxels::WORLD_CEIL - 1);
+                        let rock = matches!(column.ground, map::Ground::Rock { .. });
+                        let top = SEA_LEVEL.min(height);
+                        for y in voxels::WORLD_FLOOR..=top {
+                            let found = voxels.get(x, y, z);
+                            assert_ne!(
+                                found,
+                                material::Material::GrassTop as u8,
+                                "GrassTop at ({wx}, {wz}) y={y} <= sea level"
+                            );
+                            assert_ne!(
+                                found,
+                                material::Material::Snow as u8,
+                                "Snow at ({wx}, {wz}) y={y} <= sea level"
+                            );
+                        }
+                        if height < SEA_LEVEL && !rock {
+                            submerged_checked += 1;
+                            assert_eq!(
+                                voxels.get(x, height, z),
+                                material::Material::Sand as u8,
+                                "submerged column ({wx}, {wz}) surface at y={height} is not sand"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(submerged_checked > 0, "test region should contain submerged columns");
+        println!(
+            "ocean-floor check: {submerged_checked} submerged columns sandy; no GrassTop/Snow <= sea level"
+        );
+    }
+
     #[test]
     fn high_terrain_stays_dry() {
         let mut terrain = Terrain::with_seed(42);
