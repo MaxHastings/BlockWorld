@@ -837,6 +837,57 @@ mod tests {
         );
     }
 
+    /// AO distribution probe (consolidation Step 8.2 / finding (g)): histograms
+    /// per-vertex ambient occlusion over five real terrain chunks and prints the
+    /// fraction of vertices with ao < 3 plus the mean AO. Loose ranges with
+    /// headroom over the measured seed-42 values catch catastrophic drift only;
+    /// the darkness formula (terrain.wgsl:181) stays — its look is a playtest
+    /// item.
+    #[test]
+    fn ao_distribution_on_real_terrain() {
+        let mut terrain = Terrain::with_seed(42);
+        let mut total = 0_u64;
+        let mut occluded = 0_u64;
+        let mut sum = 0_f64;
+        let mut histogram = [0_u64; 4];
+        for &(cx, cz) in &[(0, 0), (1, 0), (0, 1), (1, 1), (-1, -1)] {
+            let mesh = build_chunk_mesh(&mut terrain, cx, cz);
+            for vertex in &mesh.terrain {
+                total += 1;
+                sum += f64::from(vertex.ao);
+                histogram[(vertex.ao as usize).min(3)] += 1;
+                if vertex.ao < 3.0 {
+                    occluded += 1;
+                }
+            }
+        }
+        assert!(total > 0, "real terrain should produce terrain vertices");
+        let fraction = occluded as f64 / total as f64;
+        let mean = sum / total as f64;
+        println!(
+            "AO over {total} terrain verts: histogram 0/1/2/3 = {}/{}/{}/{}; fraction ao<3 = {fraction:.3}, mean = {mean:.3}",
+            histogram[0],
+            histogram[1],
+            histogram[2],
+            histogram[3]
+        );
+
+        // Bounds with headroom over the measured seed-42 values (fraction
+        // ao<3 = 0.764, mean 1.394 — this world occludes heavily: cave walls
+        // and rugged mountain faces touch neighbours constantly). Catches
+        // catastrophic drift: losing occlusion entirely (fraction → 0) or
+        // occluding everything (mean → ~0.5). Exact look balance is a
+        // playtest observation; the darkness formula stays.
+        assert!(
+            (0.35..=0.95).contains(&fraction),
+            "ao<3 fraction {fraction:.3} outside 0.764 headroom bounds"
+        );
+        assert!(
+            (0.8..=2.2).contains(&mean),
+            "mean ao {mean:.3} outside 1.394 headroom bounds"
+        );
+    }
+
     #[test]
     fn profile_generation_vs_meshing() {
         use std::time::Instant;
