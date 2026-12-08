@@ -17,6 +17,8 @@ pub mod mesh;
 pub mod voxels;
 #[path = "terrain/voxel_mesh.rs"]
 pub mod voxel_mesh;
+#[path = "terrain/trees.rs"]
+pub mod trees;
 
 #[derive(Clone)]
 pub struct Terrain {
@@ -27,61 +29,6 @@ pub struct Terrain {
     /// Player edits keyed by world coordinates. These survive chunk
     /// regeneration and are replayed onto freshly generated voxel chunks.
     edits: HashMap<(i32, i32, i32), u8>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Tree {
-    pub x: i32,
-    pub z: i32,
-    pub ground: i32,
-    pub trunk_height: i32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TreePart {
-    Trunk,
-    Leaves,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct TreeBox {
-    pub min: [f32; 3],
-    pub max: [f32; 3],
-    pub part: TreePart,
-}
-
-impl Tree {
-    /// Bounding boxes in world space. Blocks span [x, x+1], so the trunk
-    /// occupies the column starting at (x, z) and the ground surface sits
-    /// one block above the column height.
-    pub fn boxes(self) -> [TreeBox; 4] {
-        let x = self.x as f32;
-        let z = self.z as f32;
-        let ground = self.ground as f32 + 1.0;
-        let trunk_top = ground + self.trunk_height as f32;
-        [
-            TreeBox {
-                min: [x, ground, z],
-                max: [x + 1.0, trunk_top, z + 1.0],
-                part: TreePart::Trunk,
-            },
-            TreeBox {
-                min: [x - 2.0, trunk_top - 2.0, z - 2.0],
-                max: [x + 3.0, trunk_top - 1.0, z + 3.0],
-                part: TreePart::Leaves,
-            },
-            TreeBox {
-                min: [x - 1.0, trunk_top - 1.0, z - 1.0],
-                max: [x + 2.0, trunk_top + 1.0, z + 2.0],
-                part: TreePart::Leaves,
-            },
-            TreeBox {
-                min: [x, trunk_top + 1.0, z],
-                max: [x + 1.0, trunk_top + 2.0, z + 1.0],
-                part: TreePart::Leaves,
-            },
-        ]
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -194,39 +141,6 @@ impl Terrain {
         value ^= value >> 15;
         value = value.wrapping_mul(0x846ca68b);
         value ^ (value >> 16)
-    }
-
-    pub fn trees_in_region(&self, min_x: i32, min_z: i32, max_x: i32, max_z: i32) -> Vec<Tree> {
-        const SPACING: i32 = 20;
-        let mut trees = Vec::new();
-        for cell_z in (min_z.div_euclid(SPACING))..=(max_z.div_euclid(SPACING)) {
-            for cell_x in (min_x.div_euclid(SPACING))..=(max_x.div_euclid(SPACING)) {
-                let hash = self.detail_hash(cell_x, cell_z);
-                let x = cell_x * SPACING + 4 + ((hash >> 4) % 12) as i32;
-                let z = cell_z * SPACING + 4 + ((hash >> 12) % 12) as i32;
-                if x < min_x || x >= max_x || z < min_z || z >= max_z || hash.is_multiple_of(3) {
-                    continue;
-                }
-                let column = map::column_at(self, x, z);
-                let grove = self.surface_variation(x, z).0;
-                if !column.ground.is_grass()
-                    || column.slope > 0.35
-                    || column.elevation > 65.0
-                    || column.elevation < -55.0
-                    || grove < 0.02
-                    || hash.is_multiple_of(5)
-                {
-                    continue;
-                }
-                trees.push(Tree {
-                    x,
-                    z,
-                    ground: column.height,
-                    trunk_height: 4 + ((hash >> 24) % 3) as i32,
-                });
-            }
-        }
-        trees
     }
 
     /// Get or generate voxel data for a chunk, replaying any player edits.
@@ -387,18 +301,73 @@ mod tests {
     }
 
     #[test]
-    fn golden_voxel_hash_baseline() {
-        let terrain = Terrain::with_seed(42);
-        for (chunk_x, chunk_z) in [(0, 0), (3, -2)] {
-            terrain.chunk_voxels(chunk_x, chunk_z);
-            let voxels = terrain.get_voxels(chunk_x, chunk_z).unwrap();
-            let mut hash = 0xcbf29ce484222325_u64;
-            for &byte in voxels.as_bytes() {
-                hash ^= byte as u64;
-                hash = hash.wrapping_mul(0x100000001b3);
-            }
-            println!("GOLDEN {chunk_x},{chunk_z} {hash:#018x}");
+    fn same_seed_produces_same_voxels() {
+        let mut a = Terrain::with_seed(42);
+        let mut b = Terrain::with_seed(42);
+        for (cx, cz) in [(0, 0), (3, -2)] {
+            a.chunk_voxels(cx, cz);
+            b.chunk_voxels(cx, cz);
+            assert_eq!(
+                a.get_voxels(cx, cz).unwrap().as_bytes(),
+                b.get_voxels(cx, cz).unwrap().as_bytes(),
+                "chunk ({cx}, {cz}) differs between same-seed terrains"
+            );
         }
+    }
+
+    #[test]
+    fn biome_histogram() {
+        let terrain = Terrain::with_seed(42);
+        let mut plains = 0_u32;
+        let mut forest = 0;
+        let mut taiga = 0;
+        let mut desert = 0;
+        let mut mountains = 0;
+        for x in -100..100 {
+            for z in -100..100 {
+                match map::column_at(&terrain, x, z).biome {
+                    map::Biome::Plains => plains += 1,
+                    map::Biome::Forest => forest += 1,
+                    map::Biome::Taiga => taiga += 1,
+                    map::Biome::Desert => desert += 1,
+                    map::Biome::Mountains => mountains += 1,
+                }
+            }
+        }
+        println!("BIOMES plains={plains} forest={forest} taiga={taiga} desert={desert} mountains={mountains}");
+        assert!(plains > 0 && forest > 0 && taiga > 0 && desert > 0 && mountains > 0);
+    }
+
+    #[test]
+    fn trees_are_breakable_voxels() {
+        let mut terrain = Terrain::with_seed(42);
+        // Oak trunk at (45, 5), ground 51, entirely inside chunk (0, 0).
+        terrain.chunk_voxels(0, 0);
+        assert!(terrain.is_solid(45, 52, 5));
+        let voxels = terrain.get_voxels(0, 0).unwrap();
+        assert_eq!(voxels.get(45, 52, 5), material::Material::OakLog as u8);
+        let canopy = (43..=47)
+            .flat_map(|x| (3..=7).map(move |z| (x, z)))
+            .flat_map(|(x, z)| (51..=60).map(move |y| (x, y, z)))
+            .any(|(x, y, z)| voxels.get(x, y, z) == material::Material::OakLeaves as u8);
+        assert!(canopy, "oak canopy should contain leaves");
+    }
+
+    #[test]
+    fn border_trees_appear_in_both_chunks() {
+        let mut terrain = Terrain::with_seed(42);
+        // Spruce trunk at (-73, -66): local z 62 in chunk (-2, -2); the canopy
+        // reaches two blocks past the border into chunk (-2, -1).
+        terrain.chunk_voxels(-2, -2);
+        terrain.chunk_voxels(-2, -1);
+        let south = terrain.get_voxels(-2, -2).unwrap();
+        let north = terrain.get_voxels(-2, -1).unwrap();
+        assert_eq!(south.get(55, -44, 62), material::Material::SpruceLog as u8);
+        let crossing = (53..=57)
+            .flat_map(|x| (0..=1).map(move |z| (x, z)))
+            .flat_map(|(x, z)| (-48..=-36).map(move |y| (x, y, z)))
+            .any(|(x, y, z)| north.get(x, y, z) == material::Material::SpruceLeaves as u8);
+        assert!(crossing, "canopy should cross the chunk border");
     }
 
     #[test]

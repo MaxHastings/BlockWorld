@@ -39,7 +39,7 @@ The same commands work on macOS and Windows. The first build downloads dependenc
 | P | Pause or resume the sun and shadow movement |
 | Escape | Close the game |
 
-Flight is the default. Walking adds gravity, jumping, and collision with the voxel terrain. Trees and ground plants are scenery overlays and cannot be broken; viewpoint files store camera and scene settings.
+Flight is the default. Walking adds gravity, jumping, and collision with the voxel terrain. Trees are breakable voxel blocks placed per biome (oak, birch, spruce); ground plants are still unbreakable scenery overlays. Viewpoint files store camera and scene settings.
 
 ## Project layout
 

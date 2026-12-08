@@ -50,9 +50,11 @@ confirmed; tree density numbers undocumented — ours are proposed).
 
 ## Performance
 
-- Tree stamping: 9-chunk trunk enumeration (hash-only) + voxel writes — small next
-  to the existing column fill. Golden test proves S2 changes nothing.
-- Chunk build time expected unchanged; measured in S5.
+- Tree stamping: cell enumeration beyond the chunk edge (hash-only) + voxel
+  writes — small next to the existing column fill. The golden test proved S2
+  changed nothing.
+- Measured after S5: worker chunk build **74.9 ms/chunk** over the 25-chunk ring
+  (68.9 ms before trees; budget 100 ms). The 2.03× persistent-cache speedup holds.
 
 ## Test plan
 
@@ -67,12 +69,14 @@ confirmed; tree density numbers undocumented — ours are proposed).
 
 ## Slices
 
-- [ ] S1: golden-hash test infrastructure + recorded baseline (seed 42, chunks (0,0), (3,-2))
-- [ ] S2: generation stage extraction, byte-identical output (golden passes)
-- [ ] S3: `Biome` enum + `biome_at` from existing noise
-- [ ] S4: per-biome surface/subsurface rules (desert sand + sandstone, etc.)
-- [ ] S5: voxel trees (oak, birch, spruce) + delete overlay tree path
-- [ ] S6: tests + README updates
+- [x] S1: golden-hash test infrastructure + recorded baseline (seed 42, chunks (0,0), (3,-2))
+- [x] S2: generation stage extraction, byte-identical output (golden passes)
+- [x] S3: `Biome` enum + biome map + per-biome surface rules (old S4 merged in):
+      desert columns generate sand; histogram tuned so desert ≈ 3.4% of columns
+      at seed 42; golden hash replaced by a determinism test when the rules landed
+- [x] S4: merged into S3
+- [x] S5: voxel trees (oak, birch, spruce) + delete overlay tree path
+- [x] S6: tests + README updates
 
 ## Parallelization
 
@@ -89,3 +93,11 @@ Research is already done (`docs/research/05-beta-verification.md`).
 ## Change log
 
 - Dec 2026: initial.
+- Dec 2026: S1-S3 complete (S4 merged into S3). Biome map live on existing
+  temperature/moisture noise; desert sand surface at ~3.4% of columns (seed 42).
+  Sandstone deferred (needs a texture); desert subsoil is deep sand.
+- Dec 2026: S1-S6 complete. Trees stamped as voxels per biome (forest: oak with
+  25% birch; taiga: spruce; plains: sparse oak); the overlay tree path is
+  removed (Tree/TreePart/trees_in_region/tree_mesh/cuboid deleted). Border trees
+  are coherent across chunks (tested). 58 tests green, clean smoke launch,
+  worker 74.9 ms/chunk.

@@ -4,7 +4,7 @@
 
 use super::map::column_at;
 use super::material::{BlockClass, Material};
-use super::mesh::{plant_at, plant_quads, tree_mesh, ChunkMesh, Vertex};
+use super::mesh::{plant_at, plant_quads, ChunkMesh, Vertex};
 use super::voxels::{AIR, WORLD_CEIL, WORLD_FLOOR};
 use super::{Terrain, CHUNK_SIZE};
 
@@ -309,9 +309,9 @@ fn face_material(material: u8, face: Face) -> Material {
     }
 }
 
-/// Layer plants and trees over the voxel terrain, using the same rules and
-/// geometry as the old heightmap mesher so the world keeps its meadows and
-/// spruce groves.
+/// Layer plants over the voxel terrain, using the same rules and geometry as
+/// the old heightmap mesher so the world keeps its meadows. Trees are now
+/// generated as voxels (see terrain/trees.rs).
 fn add_vegetation(terrain: &Terrain, chunk_x: i32, chunk_z: i32, mesh: &mut ChunkMesh) {
     let origin_x = chunk_x * CHUNK_SIZE;
     let origin_z = chunk_z * CHUNK_SIZE;
@@ -335,10 +335,6 @@ fn add_vegetation(terrain: &Terrain, chunk_x: i32, chunk_z: i32, mesh: &mut Chun
                 }
             }
         }
-    }
-
-    for tree in terrain.trees_in_region(origin_x, origin_z, origin_x + CHUNK_SIZE, origin_z + CHUNK_SIZE) {
-        tree_mesh(&mut mesh.terrain, tree);
     }
 }
 

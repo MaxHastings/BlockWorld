@@ -1,6 +1,7 @@
 //! Voxel world data: each chunk owns a 3D grid of material IDs.
 //! The world IS the voxels; there's no heightmap overlay.
 
+use super::map::Column;
 use super::material::{BlockClass, Material};
 use super::{Terrain, CHUNK_SIZE};
 
@@ -60,7 +61,8 @@ impl ChunkVoxels {
         is_solid_id(self.get(x, y, z))
     }
 
-    /// Raw voxel bytes, for hashing and persistence.
+    /// Raw voxel bytes for hashing (persistence will use this too).
+    #[cfg(test)]
     pub fn as_bytes(&self) -> &[u8] {
         &self.blocks
     }
@@ -85,7 +87,7 @@ pub fn is_solid_id(material: u8) -> bool {
 /// - everything below is stone, veined with andesite
 /// - the world floor layer is always solid so holes have a bottom
 pub fn generate_chunk(terrain: &Terrain, chunk_x: i32, chunk_z: i32) -> ChunkVoxels {
-    use super::map::{column_at, Ground};
+    use super::map::column_at;
 
     let mut voxels = ChunkVoxels::new();
     let origin_x = chunk_x * CHUNK_SIZE;
@@ -96,41 +98,65 @@ pub fn generate_chunk(terrain: &Terrain, chunk_x: i32, chunk_z: i32) -> ChunkVox
             let wx = origin_x + x;
             let wz = origin_z + z;
             let column = column_at(terrain, wx, wz);
-            let height = column.height.clamp(WORLD_FLOOR, WORLD_CEIL - 1);
-            let (soil_depth, rock) = match column.ground {
-                Ground::Grass { soil_depth } => (soil_depth as i32, false),
-                Ground::Snow => (0, false),
-                Ground::Rock { .. } => (0, true),
-            };
-
-            for y in WORLD_FLOOR..=height {
-                let material = if y == WORLD_FLOOR {
-                    Material::Stone as u8
-                } else if y == height {
-                    match column.ground {
-                        Ground::Grass { .. } => Material::GrassTop as u8,
-                        Ground::Snow => Material::Snow as u8,
-                        Ground::Rock { .. } => {
-                            if terrain.andesite_at(wx, y, wz) {
-                                Material::Andesite as u8
-                            } else {
-                                Material::Stone as u8
-                            }
-                        }
-                    }
-                } else if !rock && y > height - soil_depth {
-                    Material::Dirt as u8
-                } else if terrain.andesite_at(wx, y, wz) {
-                    Material::Andesite as u8
-                } else {
-                    Material::Stone as u8
-                };
-                voxels.set(x, y, z, material);
-            }
+            fill_column(&mut voxels, terrain, x, z, wx, wz, &column);
         }
     }
+    super::trees::stamp_trees(terrain, &mut voxels, chunk_x, chunk_z);
 
     voxels
+}
+
+fn fill_column(
+    voxels: &mut ChunkVoxels,
+    terrain: &Terrain,
+    x: i32,
+    z: i32,
+    wx: i32,
+    wz: i32,
+    column: &Column,
+) {
+    use super::map::{Biome, Ground};
+
+    let height = column.height.clamp(WORLD_FLOOR, WORLD_CEIL - 1);
+    let (soil_depth, rock) = match column.ground {
+        Ground::Grass { soil_depth } => (soil_depth as i32, false),
+        Ground::Snow => (0, false),
+        Ground::Rock { .. } => (0, true),
+    };
+    let desert = column.biome == Biome::Desert && !rock;
+
+    for y in WORLD_FLOOR..=height {
+        let material = if y == WORLD_FLOOR {
+            Material::Stone as u8
+        } else if y == height {
+            if desert {
+                Material::Sand as u8
+            } else {
+                match column.ground {
+                    Ground::Grass { .. } => Material::GrassTop as u8,
+                    Ground::Snow => Material::Snow as u8,
+                    Ground::Rock { .. } => {
+                        if terrain.andesite_at(wx, y, wz) {
+                            Material::Andesite as u8
+                        } else {
+                            Material::Stone as u8
+                        }
+                    }
+                }
+            }
+        } else if !rock && y > height - soil_depth {
+            if desert {
+                Material::Sand as u8
+            } else {
+                Material::Dirt as u8
+            }
+        } else if terrain.andesite_at(wx, y, wz) {
+            Material::Andesite as u8
+        } else {
+            Material::Stone as u8
+        };
+        voxels.set(x, y, z, material);
+    }
 }
 
 #[cfg(test)]

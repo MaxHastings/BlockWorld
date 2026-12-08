@@ -16,20 +16,23 @@ pub enum Ground {
     Snow,
 }
 
-impl Ground {
-    pub fn is_grass(self) -> bool {
-        matches!(self, Self::Grass { .. })
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Biome {
+    Plains,
+    Forest,
+    Taiga,
+    Desert,
+    Mountains,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Column {
-    pub elevation: f32,
     pub height: i32,
     pub region: f32,
     pub slope: f32,
     pub moisture: f32,
     pub ground: Ground,
+    pub biome: Biome,
 }
 
 pub fn column_at(terrain: &Terrain, x: i32, z: i32) -> Column {
@@ -75,13 +78,24 @@ fn classify(
             .clamp(1.0, 4.0) as u8;
         Ground::Grass { soil_depth: depth }
     };
+    let biome = if !matches!(ground, Ground::Grass { .. }) {
+        Biome::Mountains
+    } else if temperature < -0.3 {
+        Biome::Taiga
+    } else if temperature > 0.2 && moisture < -0.1 {
+        Biome::Desert
+    } else if moisture > 0.1 {
+        Biome::Forest
+    } else {
+        Biome::Plains
+    };
     Column {
-        elevation,
         height: elevation.round() as i32,
         region,
         slope,
         moisture,
         ground,
+        biome,
     }
 }
 
@@ -96,9 +110,10 @@ mod tests {
             elevation,
             region: 0.5,
         };
-        assert!(classify(&terrain, 0, 0, shape(20.0), 0.1, 0.1)
-            .ground
-            .is_grass());
+        assert!(matches!(
+            classify(&terrain, 0, 0, shape(20.0), 0.1, 0.1).ground,
+            Ground::Grass { .. }
+        ));
         assert!(matches!(
             classify(&terrain, 0, 0, shape(20.0), 1.5, 1.5).ground,
             Ground::Rock { .. }

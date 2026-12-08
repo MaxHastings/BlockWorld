@@ -34,7 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Ground::Rock { andesite: true } => [143, 139, 132],
                 Ground::Snow => [238, 241, 238],
             };
-            let shade = (0.82 + column.elevation * 0.0015).clamp(0.65, 1.1);
+            let shade = (0.82 + column.height as f32 * 0.0015).clamp(0.65, 1.1);
             let color = base.map(|channel| (channel as f32 * shade).min(255.0) as u8);
             image.put_pixel(dx as u32, dz as u32, Rgb(color));
         }
