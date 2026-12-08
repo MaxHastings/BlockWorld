@@ -988,6 +988,43 @@ mod tests {
         }
     }
 
+    /// Robust never-embedded check for sims that include 1-block step climbs:
+    /// the voxels at the player's core (center-xz column, feet-to-head range)
+    /// must not be solid. Only generated chunks are checked (the heightmap
+    /// fallback for ungenerated neighbours would false-positive at a border).
+    ///
+    /// Why the core and not the full AABB: a player legitimately climbing a
+    /// 1-block step has their AABB edge transiently clip the step's side cell
+    /// for a frame before `walk_support` lifts them onto it — measured on real
+    /// terrain (shoreline x=652.9 clipping the step at x=653) and in the beach
+    /// scenario. The full-AABB check false-positives on that benign clip. The
+    /// player's core stays in the open column during a climb, so checking it is
+    /// the meaningful "is the player inside solid" test, and it still catches
+    /// the D2 embed class (the player lifted into a solid column, core inside
+    /// it). The feet sliver is excluded by the tolerance (feet can land a hair
+    /// below the integer, e.g. 2.9999998, against the solid support below).
+    fn assert_core_not_embedded(game: &Game) {
+        const EMBED_TOLERANCE: f32 = 1e-3;
+        let feet = game.position.y - EYE_HEIGHT;
+        let head = game.position.y;
+        let bx = game.position.x.floor() as i32;
+        let bz = game.position.z.floor() as i32;
+        let min_by = (feet + EMBED_TOLERANCE).floor() as i32;
+        let max_by = (head - EMBED_TOLERANCE).floor() as i32;
+        let (cx, cz) = (bx.div_euclid(CHUNK_SIZE), bz.div_euclid(CHUNK_SIZE));
+        if let Some(voxels) = game.terrain.get_voxels(cx, cz) {
+            let lx = bx.rem_euclid(CHUNK_SIZE);
+            let lz = bz.rem_euclid(CHUNK_SIZE);
+            for by in min_by..=max_by {
+                assert!(
+                    !voxels.is_solid(lx, by, lz),
+                    "player core embedded in solid at ({bx}, {by}, {bz}); position {:?}",
+                    game.position
+                );
+            }
+        }
+    }
+
     #[test]
     fn swimmer_climbs_out_onto_a_beach() {
         let mut game = pool_and_shore(2); // shore top face at 3
@@ -1232,6 +1269,141 @@ mod tests {
                 && game.vertical_velocity <= SWIM_VELOCITY + 0.001,
             "in-water velocity should stay within the swim clamps; got {}",
             game.vertical_velocity
+        );
+    }
+
+    // --- Owner's world (master plan Step 2c) ---
+
+    const OWNER_SEED: u32 = 2644525440;
+
+    /// The owner's persisted edit log (world.bwv — untracked, the owner's live
+    /// file): 4 AIR digs and 14 Stone placements around the dug pocket at
+    /// (715, 634). Embedded so the scenario tests are self-contained and do not
+    /// depend on the live file being present.
+    fn owner_edits() -> HashMap<(i32, i32, i32), u8> {
+        let mut edits = HashMap::new();
+        edits.insert((706, 39, 635), voxels::AIR);
+        edits.insert((715, 37, 634), voxels::AIR);
+        edits.insert((715, 38, 633), voxels::AIR);
+        edits.insert((715, 38, 634), voxels::AIR);
+        for &(x, y, z) in &[
+            (715, 38, 635),
+            (715, 39, 635),
+            (715, 40, 635),
+            (716, 40, 634),
+            (716, 40, 635),
+            (717, 40, 634),
+            (717, 41, 634),
+            (717, 42, 634),
+            (717, 43, 634),
+            (717, 44, 634),
+            (717, 45, 634),
+            (717, 46, 634),
+            (717, 47, 634),
+            (717, 48, 634),
+        ] {
+            edits.insert((x, y, z), Material::Stone as u8);
+        }
+        edits
+    }
+
+    fn owner_game() -> Game {
+        let mut game = Game::with_seed(OWNER_SEED);
+        game.restore_world(OWNER_SEED, owner_edits());
+        game
+    }
+
+    /// Generate the 3x3 chunk neighborhood around a world position so the
+    /// scenario physics has real voxels (not the heightmap fallback) and the
+    /// never-embedded check has no ungenerated-neighbour false positives.
+    fn generate_nearby(game: &mut Game, center_x: f32, center_z: f32) {
+        let cx = (center_x.floor() as i32).div_euclid(CHUNK_SIZE);
+        let cz = (center_z.floor() as i32).div_euclid(CHUNK_SIZE);
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                game.terrain.chunk_voxels(cx + dx, cz + dz);
+            }
+        }
+    }
+
+    #[test]
+    fn real_terrain_shoreline_step_climbs() {
+        // Master plan Step 2a criterion 4 / Step 2c: the owner's shoreline at
+        // seed 2644525440 is where the epsilon-stuck bug froze the player
+        // (x≈652.7, feet 2.9999998, height 3) walking +x along z=634. The
+        // terrain there rises one block at x=653 (height 2 -> 3). Post-fix the
+        // 1-block step at height 3 climbs; pre-fix it is a permanent wall.
+        let mut game = owner_game();
+        generate_nearby(&mut game, 652.5, 634.5);
+        game.walking = true;
+        // x=652 is height 2 (top 3); spawn on it — feet 3, the epsilon-stuck
+        // height.
+        let surface = game.terrain.ground_surface(652.5, 634.5);
+        game.position = Vec3::new(652.5, surface + EYE_HEIGHT, 634.5);
+        game.yaw = 90.0; // forward = +x
+        game.pitch = 0.0;
+        game.keys.insert(KeyCode::KeyW);
+        for _ in 0..40 {
+            game.update(0.05);
+            // Core check: the player climbs 1-block steps here, and the full
+            // AABB transiently clips the step's side cell during the lift.
+            assert_core_not_embedded(&game);
+        }
+        assert!(
+            game.position.x > 653.5,
+            "player should climb the height-3 step past x=653.5 (epsilon-stuck regression); got x={}",
+            game.position.x
+        );
+    }
+
+    #[test]
+    fn real_terrain_pocket_lands_on_floor() {
+        // Master plan Step 2c: walk from the hillside into the owner's dug
+        // pocket at (715, 634), land on the pocket floor, no embedding. The
+        // pocket is open to sky (dug through the surface); its floor top is 37.
+        // Spawned east of the spruce trunk at (705, 634) so the legitimate tree
+        // obstacle is not in the path (the plan's feasibility note).
+        let mut game = owner_game();
+        generate_nearby(&mut game, 712.5, 634.5);
+        game.walking = true;
+        let surface = game.terrain.ground_surface(712.5, 634.5);
+        game.position = Vec3::new(712.5, surface + EYE_HEIGHT, 634.5);
+        game.yaw = 90.0; // forward = +x, toward the pocket
+        game.pitch = 0.0;
+        game.keys.insert(KeyCode::KeyW);
+        for _ in 0..60 {
+            game.update(0.05);
+            // Core check: the walk includes a 1-block step-up (x=714) before
+            // the pocket, and the full AABB transiently clips the step's side.
+            assert_core_not_embedded(&game);
+        }
+        // The player reached the pocket and is grounded on its floor.
+        assert!(
+            game.position.x >= 714.5,
+            "player should reach the pocket at (715, 634); got x={}",
+            game.position.x
+        );
+        assert!(game.grounded, "player should be grounded in the pocket");
+        let pocket_floor =
+            game.terrain.column_surface(715, 634).expect("pocket has a floor") as f32;
+        assert!(
+            (game.position.y - EYE_HEIGHT - pocket_floor).abs() < 0.3,
+            "player should stand on the pocket floor (top {pocket_floor}); got feet={}",
+            game.position.y - EYE_HEIGHT
+        );
+        // Walk out: turn around and head back west. The pocket's west edge
+        // (x=714, top 38) is a 1-block step above the pocket floor, so the
+        // player climbs out — not trapped. (30 frames stays east of the spruce
+        // canopy at x=707, so the legitimate tree is not in this path.)
+        game.yaw = -90.0; // forward = -x
+        for _ in 0..30 {
+            game.update(0.05);
+            assert_core_not_embedded(&game);
+        }
+        assert!(
+            game.position.x < 714.0,
+            "player should walk back out of the pocket; got x={}",
+            game.position.x
         );
     }
 
