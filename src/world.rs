@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::game::Game;
+use crate::terrain::material::Material;
 use crate::terrain::voxels;
 
 const HEADER: &str = "BlockWorld world 1";
@@ -111,8 +112,11 @@ impl World {
                     let z = fields.next().and_then(|v| v.parse().ok()).ok_or("bad edit z")?;
                     let material =
                         fields.next().and_then(|v| v.parse().ok()).ok_or("bad material")?;
-                    if material > voxels::AIR || y < voxels::WORLD_FLOOR || y >= voxels::WORLD_CEIL
-                    {
+                    // Only real material ids (0..Material::ALL.len()) and AIR are
+                    // valid; anything else would silently fall back to Stone.
+                    let known_material =
+                        material == voxels::AIR || u32::from(material) < Material::ALL.len() as u32;
+                    if !known_material || y < voxels::WORLD_FLOOR || y >= voxels::WORLD_CEIL {
                         return Err("edit out of range".to_string());
                     }
                     edits.insert((x, y, z), material);
@@ -155,6 +159,35 @@ mod tests {
         fs::write(&path, "not a world\n").unwrap();
         assert!(World::load(&path).is_err());
         fs::remove_file(&path).ok();
+    }
+
+    // --- Material-id validation (consolidation Step 1.2 / finding N6) ---
+
+    #[test]
+    fn invalid_material_ids_are_rejected() {
+        // 200 is not a real material id (valid: 0..29 and AIR=255); it would
+        // silently fall back to Stone, so the file must be rejected.
+        let path = std::env::temp_dir().join("blockworld-test-material-200.bwv");
+        fs::write(&path, "BlockWorld world 1\nseed 42\nedit 10 5 10 200\n").unwrap();
+        assert!(World::load(&path).is_err());
+        fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn boundary_material_ids_load() {
+        // 29 is the last real material id (DiamondOre).
+        let path = std::env::temp_dir().join("blockworld-test-material-29.bwv");
+        fs::write(&path, "BlockWorld world 1\nseed 42\nedit 10 5 10 29\n").unwrap();
+        let loaded = World::load(&path).unwrap().expect("file exists");
+        assert_eq!(loaded.edits.get(&(10, 5, 10)), Some(&29_u8));
+        fs::remove_file(&path).ok();
+
+        // AIR (255) is valid — a dug-out block.
+        let air = std::env::temp_dir().join("blockworld-test-material-air.bwv");
+        fs::write(&air, "BlockWorld world 1\nseed 42\nedit 10 5 10 255\n").unwrap();
+        let loaded_air = World::load(&air).unwrap().expect("file exists");
+        assert_eq!(loaded_air.edits.get(&(10, 5, 10)), Some(&voxels::AIR));
+        fs::remove_file(&air).ok();
     }
 
     // --- Backup-on-seed-switch scenario tests (consolidation Step 1.1) ---
