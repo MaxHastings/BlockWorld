@@ -104,6 +104,22 @@ tasks.
   terminal alone)
 - docs updated to match reality
 
+### No over-claim declarations (M1, post-mortem Dec 2026)
+
+- No agent, executor, or orchestrator may describe a build as "playtest-ready",
+  "complete", or "done" in prose (commit messages, doc change logs, handover
+  notes). The strongest available declaration is **"automated gates green —
+  pending owner verification"**.
+- Every handover carries a two-column coverage table: every `docs/QA.md`
+  playtest-checklist item is either (a) PROVEN headlessly — cite the named
+  test — or (b) OWNER-ONLY — state what only the owner's eyes can judge.
+- "Done" requires a recorded owner playtest in `docs/OWNER_FEEDBACK.md`:
+  date, build/commit, verdict, defects.
+- Compliance checks (mechanical): lint commit messages and doc change logs for
+  the banned phrases in completion claims; every handover artifact contains the
+  coverage table; the table is diffed against the QA.md checklist so no item
+  can be silently dropped.
+
 ## Doc conventions
 
 - Every doc starts with `Status: DRAFT | IN REVIEW | APPROVED | SUPERSEDED`.
@@ -120,3 +136,14 @@ tasks.
 - Every irreversible decision maps to an ADR.
 - If chat produces a decision, it gets written into the owning doc — chat is not a
   source of truth.
+
+## Change log
+
+- Dec 2026 (post-mortem M1): the DoD gains the no-over-claim rule — banned
+  declarations ("playtest-ready"/"complete"/"done"), the mandatory
+  headless/owner coverage table at every handover, "done" requires a recorded
+  `OWNER_FEEDBACK.md` entry, and the compliance lint. Applied per
+  `docs/POSTMORTEM.md` §5 M1 under owner pre-delegation (`docs/DECISIONS.md`
+  #25–#26). This change-log section is created per the doc-convention rule
+  above; PROCESS.md itself carries no `Status:` line (flagged, not silently
+  fixed).

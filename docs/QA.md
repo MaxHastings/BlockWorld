@@ -18,6 +18,29 @@ cargo test --release    # must be all green
   - Voxel generation: `profile_voxel_worker_generation` (`voxel_stream.rs`) —
     `cargo test --release profile_voxel_worker -- --ignored --nocapture`
 
+## Handover vocabulary (M1, post-mortem Dec 2026)
+
+- Banned in completion claims (commit messages, doc change logs, handover
+  notes): "playtest-ready", "complete", "done" as a declaration about a build.
+  The strongest available declaration is **"automated gates green — pending
+  owner verification"**.
+- Compliance: lint the banned phrases mechanically over the cycle's commit
+  messages and new change-log entries at handover (a grep over completion
+  claims, not a blanket word ban).
+
+## Coverage table (required at every handover, M1)
+
+Every handover artifact carries a two-column table over the manual playtest
+checklist below; no item may be silently dropped — the table is diffed against
+this checklist:
+
+| QA.md checklist item | PROVEN headlessly (named test) | OWNER-ONLY (what only eyes judge) |
+| --- | --- | --- |
+| (every checklist item, one row) | (test name, or "none") | (the eyes-only judgment, or "—") |
+
+"Done" for any slice or phase requires a recorded owner playtest in
+`docs/OWNER_FEEDBACK.md`: date, build/commit, verdict, defects.
+
 ## Test categories
 
 | Category | What it protects | Examples |
