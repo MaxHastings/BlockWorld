@@ -1275,3 +1275,118 @@ measured 0) — corrected (§1.2).
   comment reworded, new baseline asserted ((0,1) 0xe8a5d6290b9e9b42, (1,1)
   0xfb8932f6797601c5). CI gates green at the commit (141 passed, 2 ignored —
   the new order-independence test is the +1).
+- 2026-12-08 (executor, S3): opened surface entrances per the §3.3 pinned
+  mechanism — one deterministic two-phase pure entrance pass per chunk
+  (candidate set read-only → greedy thinning → apply own-footprint), placed in
+  the §3.4 generation order between carve_caves and place_ores. Carve ceiling
+  stayed `height - 3` at all times; shallow carvers supply the candidate mass.
+  CHOSEN CONSTANTS: `CAVE_BREACH_DEPTH` 6 → **12** (S3 tuning, below),
+  `ENTRANCE_MIN_SPACING` **6** (§3.2 default stands), `SHALLOW_CARVER_FRACTION`
+  **0.6** and `CAVERN_THRESHOLD` **0.47** (S2 values stand). Authorization: the
+  DECISIONS #27 waiver (owner waived owner-touchpoint gates for THIS cave run
+  only; inputs: halted state + POSTMORTEM + OF-3) — cited here and in the run's
+  first commit (S1, `e7deff4`).
+  SPEC ERROR FOUND IN EXECUTION (named for the critic): §3.3 pins the scan as
+  "row-major over the chunk's 16×16 columns" — `CHUNK_SIZE` is 64 in this
+  codebase, so the pinned order is row-major over the chunk's 64×64 columns
+  (x outer, z inner — the heights-array order). The mechanism is unchanged; the
+  "16×16" figure is wrong.
+  MARKER CORRECTION (pinned mechanism vs §4.3 wording): "voxel top < noise
+  height" is NOT a valid breach marker post-S3 — `fill_water` stacks water above
+  submerged columns, so a breached ocean-floor opening (§4.2's dry-air-under-
+  water case) has top = SEA_LEVEL > height. The valid marker is "AIR at the
+  column's noise height" (fill_column makes y == height solid; the entrance pass
+  is the only writer that clears it). Applied in the probe entrance counter, the
+  tree/plant rules, the ocean-floor test disposition, and the S3 tests. The
+  §4.3 tree rule's parenthetical ("voxel top < column height ⇒ breached") is
+  wrong for submerged columns the same way; the implemented rule uses the
+  AIR-at-height marker. Ocean-floor entrances are legitimate §4.2 behavior —
+  `ocean_floors_are_sandy_and_free_of_grass_and_snow` was dispositioned: a
+  breached submerged column carries the AIR opening instead of sand; the sand
+  rule holds for every undisturbed submerged column.
+  TREE/PLANT RULES (§4.3): trees skip breached trunk columns and breached leaf
+  cells (no tree voxel anywhere in a breached column — the stronger invariant
+  that implies the spec's "no trunk/leaf ABOVE a breached column"); plants
+  require the undisturbed surface (column top == noise height). Full-window
+  sweeps green (`breached_columns_carry_no_trees_or_plants`).
+  ENTRANCE-BAND TUNING (probe is the arbiter; owner window, shallow-first
+  priority order): T=6 breach=6 → 177 entrances (0.48%), reachability 13.64%;
+  T=5 breach=6 → 223 (0.605%), 13.66% (extra entrances land in already-
+  connected components — spacing is not the reachability lever); T=6 breach=8 →
+  206 (0.56%), 13.76%; T=6 breach=12 → 232 (0.629%), 13.83% (CHOSEN — best
+  reachability, depth-8 headroom 16.2%, entrances +31%); fraction 0.75 tried at
+  breach 8 (13.87%, depth-8 15.9% FAIL) and breach 12 (13.84%, depth-8 16.0% —
+  thin margin, no material benefit; rejected — priority-1 shallow gate wins).
+  REACHABILITY CONCESSION (DECISIONS #31, owner accept/reject): the ≥15% target
+  is met on seed 42 (15.70%) and 987654 (29.68%) but not the owner window
+  (13.83% best measured after the full ladder). Structural cause (measured):
+  ~43.6% of owner-window cave air sits in deep components with no cell at depth
+  ≤ 12 (unreachable by any entrance), and the 63 ocean-floor openings connect
+  networks the air-reach model cannot count (water blocks it; §4.2: only
+  openings above sea level are reachable by swimming). Owner-facing quality
+  metric (report-only, §7.1): entrances lead into real networks — mean component
+  28,390 cells, 94.0% into components ≥ 100 cells, mean depth 28.1, max 79.
+  The probe check stays (annotated FAIL on the owner window, never deleted).
+  ENTRANCE-BAND GATE (--gate-entrances, two-sided): exit 0 on all three windows
+  — owner 232 entrances (0.629%, dry 169 / submerged 63), seed 42 253 (0.686%),
+  987654 249 (0.675%); cap 1.562% under, floor met (1/1 window-aligned tiles
+  each; the pinned windows are 3×3 chunks so each holds one partial tile).
+  SHALLOW GATE (§7.2, rule 6 interaction): depth-8 columns 16.2% ≥ 16% PASS on
+  the owner window — note the entrance pass ADDS shallow air (it never removes
+  any), and at breach 12 the cleared shafts of columns whose shallowest cave is
+  at depth 9-12 count under the post-S3 definition (+0.1pp; the natural
+  pre-entrance figure is unchanged at 16.1% — carving is untouched by S3).
+  CROSS-SEED REPORTS (not gated, S2 precedent): seed 42 porosity 7.26% crust /
+  7.17% surface, depth-8 15.5%; seed 987654 porosity 8.43% crust / 8.25% surface
+  (outside the 4-8% design band — reported, not gated; standing 3-12% guard
+  green everywhere), depth-8 14.6%; pockets 0.26% / 0.32% (≤5% PASS).
+  POROSITY (owner window): crust-bound 7.60%, surface-bound 7.47% — inside the
+  4-8% design band. `cave_porosity_stays_in_range` cave-cell bound updated to
+  `y <= height` per the §7.1 caveat (range unchanged 3-12%), green.
+  LIGHTING (§4.4 value seam): `entrance_light_shafts_admit_skylight_and_decay`
+  green — 122 dry entrances sky-lit at their openings (FULL_SKY), 1,104 buried
+  cave decay seams lit-but-attenuated (0 < sky < 15); dry entrances only (the
+  §4.4 shaft case; submerged openings are water-attenuated §4.2). Decay seams
+  are checked only for neighbours whose own five-chunk window is fully
+  generated (BUG-001 accepted limitation at window edges).
+  NEW AUTOMATED TESTS (suite 141 → 145 passed, 2 ignored):
+  `entrance_openings_are_thinned_and_breach_the_surface` (§7.3 sweep: AIR at
+  height ⇔ entrance column; per-chunk openings pairwise Chebyshev >
+  ENTRANCE_MIN_SPACING — cross-border pairs unconstrained by the per-chunk
+  pass, the probe density cap is the global guard),
+  `breached_columns_carry_no_trees_or_plants` (§4.3/§7.3 full-window sweep),
+  `entrance_light_shafts_admit_skylight_and_decay` (§4.4),
+  `real_terrain_walk_into_cave_from_entrance` (§7.4 Discovery: entrance (719,620)
+  — 13 columns from the owner's shaft box, surface 39; walked in on foot, landed
+  on feet 36.0, max rise 0.0; fails loudly if no entrance within 64 columns).
+  Purity (§7.3): scan order is part of the mechanism (determinism + chunk-order
+  independence); the scan-reversal run is the optional report, not a gate —
+  `generation_order_does_not_change_voxels` and `same_seed_produces_same_voxels`
+  green. `real_terrain_pocket_lands_on_floor` re-run per the §4.6 disposition
+  rule: KEPT GREEN without rewrite (the new terrain does not break the pocket
+  contract; `assert_core_not_embedded` untouched). `shaft_descent_from_cold_cache_
+  never_clamps_to_the_surface` green. Existing cave-walk tests green.
+  GOLDEN GUARD (§7.5): re-checked and re-pointed under the #29 citation —
+  DECISIONS #30: (0, 1) `0x5e861d06efeb924a`, (1, 1) `0xb5debfd430359667`.
+  PERF (§4.5/§6.2, measured HERE per the timing note): voxel worker 16.2 ms/chunk
+  standalone (S2 baseline 17.9; budget 110; the ~40 ms trigger not reached).
+  Mesher sustained benchmark (`profile_worker_persistent_cache_vs_fresh`,
+  standalone, 9 runs): 92.3, 94.2, 94.2, 95.5, 98.8, 103.7, 113.2, 115.2,
+  158.8 ms/chunk — sustained median 98.8 (historical range 101.2-104.1 per
+  DECISIONS #18; S2's face reduction kept it at/below that), but THREE runs
+  above the 110 budget under machine load (load averages 8-12 during the runs).
+  Per §6.2 ("trigger = any measured run above 110 ms/chunk — a BUGS.md defect
+  per M5, never a footnote") this fires the fallback ladder: BUG-019 ledgered,
+  rung 1 = the S4a column-span scan (budget-neutral) executes next. Face-count
+  delta (§6.2): owner-window terrain verts 2,079,072 → 2,101,740 (+1.1% — the
+  entrances add a little; S2's −58.7% reduction stands).
+  OWNER PLAYTEST CRITERIA (itemized accept/reject, §8 S3): (1) entrance
+  frequency at the measured density (232/253/249 openings per 192×192 window;
+  constants CAVE_BREACH_DEPTH=12, ENTRANCE_MIN_SPACING=6 reported); (2) walk
+  into a cave from the surface (Discovery — the headless scenario proves the
+  path, the feel is owner-only); (3) entrance light shafts visible at noon,
+  interiors dim not black (FLOOR_LEVEL re-confirm, DECISIONS #21); (4) what the
+  owner's old dig site now shows — §4.6 cases (a)/(b)/(c) at the shaft
+  coordinates; (5) REACHABILITY concession (DECISIONS #31): accept 13.83% on
+  the owner window (cross-checks 15.70%/29.68%) or reject (revert/re-tune).
+  Automated gates green at this commit — pending owner verification.

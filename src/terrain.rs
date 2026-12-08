@@ -701,6 +701,8 @@ mod tests {
     /// touches them. Their hashes were re-baselined at cave-system S2
     /// (DECISIONS #29): the carver-worm networks change generation inside
     /// these chunks intentionally, exactly like the recorded ocean deltas.
+    /// Cave-system S3 re-points them again under the same citation (DECISIONS
+    /// #30): the entrance pass opens entrances inside the guard chunks too.
     /// The guard now asserts the NEW baseline and resumes catching
     /// unintended drift; any further drift is a generation regression and
     /// the executor must stop and investigate.
@@ -714,8 +716,8 @@ mod tests {
 
         // Dry guards: strict, asserted at the cave-redesign baseline.
         let dry = [
-            ((0, 1), 0xe8a5d6290b9e9b42u64),
-            ((1, 1), 0xfb8932f6797601c5u64),
+            ((0, 1), 0x5e861d06efeb924au64),
+            ((1, 1), 0xb5debfd430359667u64),
         ];
         for &((cx, cz), expected) in &dry {
             terrain.chunk_voxels(cx, cz);
@@ -809,13 +811,18 @@ mod tests {
     /// Ocean floors are sandy (consolidation Step 2.1 / finding a): no GrassTop
     /// or Snow at or below sea level anywhere, and every submerged non-rock
     /// column has a Sand surface. Scans the 3×3 chunk region around a fully
-    /// submerged ocean chunk at seed 42.
+    /// submerged ocean chunk at seed 42. Cave-system S3 disposition (§4.2):
+    /// ocean-floor entrances are legitimate — a breached submerged column
+    /// (entrance opening) has AIR at its surface height instead of sand; the
+    /// sand rule holds for every undisturbed submerged column, and the opening
+    /// invariant is asserted for the breached ones.
     #[test]
     fn ocean_floors_are_sandy_and_free_of_grass_and_snow() {
         let mut terrain = Terrain::with_seed(42);
         let center_x = -3;
         let center_z = 3;
         let mut submerged_checked = 0;
+        let mut breached_checked = 0;
         for cx in (center_x - 1)..=(center_x + 1) {
             for cz in (center_z - 1)..=(center_z + 1) {
                 terrain.chunk_voxels(cx, cz);
@@ -847,11 +854,22 @@ mod tests {
                         }
                         if height < SEA_LEVEL && !rock {
                             submerged_checked += 1;
-                            assert_eq!(
-                                voxels.get(x, height, z),
-                                material::Material::Sand as u8,
-                                "submerged column ({wx}, {wz}) surface at y={height} is not sand"
-                            );
+                            // Cave-system S3 disposition (§4.2): ocean-floor
+                            // entrances are legitimate — the entrance pass
+                            // clears the sand surface block of candidate
+                            // columns, so a breached submerged column has AIR
+                            // at y=height (the opening, dry air under the water
+                            // column) instead of sand. The sand rule holds for
+                            // every undisturbed submerged column.
+                            if voxels.get(x, height, z) == voxels::AIR {
+                                breached_checked += 1;
+                            } else {
+                                assert_eq!(
+                                    voxels.get(x, height, z),
+                                    material::Material::Sand as u8,
+                                    "submerged column ({wx}, {wz}) surface at y={height} is not sand"
+                                );
+                            }
                         }
                     }
                 }
@@ -862,7 +880,7 @@ mod tests {
             "test region should contain submerged columns"
         );
         println!(
-            "ocean-floor check: {submerged_checked} submerged columns sandy; no GrassTop/Snow <= sea level"
+            "ocean-floor check: {submerged_checked} submerged columns sandy; {breached_checked} breached (entrance openings); no GrassTop/Snow <= sea level"
         );
     }
 
@@ -1108,8 +1126,12 @@ mod tests {
                 for x in 0..CHUNK_SIZE {
                     for z in 0..CHUNK_SIZE {
                         let height = terrain.height_at(cx * CHUNK_SIZE + x, cz * CHUNK_SIZE + z);
-                        let crust = (height - 3).min(voxels::WORLD_CEIL - 1);
-                        for y in (voxels::WORLD_FLOOR + 1)..=crust {
+                        // Cave-system S3 (§7.1 caveat): the cave-cell bound is
+                        // AIR at y <= the column's noise height — entrance
+                        // openings count. The crust-bound (height - 3)
+                        // definition would silently under-count them.
+                        let bound = height.min(voxels::WORLD_CEIL - 1);
+                        for y in (voxels::WORLD_FLOOR + 1)..=bound {
                             if voxels.get(x, y, z) == voxels::AIR {
                                 carved += 1;
                             } else {
@@ -1121,10 +1143,284 @@ mod tests {
             }
         }
         let porosity = carved as f64 / (carved + solid) as f64 * 100.0;
-        // Tuned to ~7.9% at seed 42; the range catches catastrophic drift.
+        // Surface-bound porosity ~8% at seed 42; the range is the standing
+        // catastrophic-drift guard (design target 4-8% per
+        // docs/design/cave-system.md §7.2, gated by the probe, not here).
         assert!(
             (3.0..=12.0).contains(&porosity),
             "cave porosity {porosity:.2}% out of range"
+        );
+    }
+
+    /// Cave-system S3 sweep (§7.3): a column is an entrance-pass column iff
+    /// its surface cell (y == the noise height) is AIR — fill_column makes it
+    /// solid and the entrance pass is the only writer that clears it, so no
+    /// opening ever sits above the surface block. (The marker is NOT
+    /// "top < height": fill_water stacks water above submerged columns, so a
+    /// breached ocean-floor opening — §4.2's dry-air-under-water case — has
+    /// top = SEA_LEVEL > height.) Kept openings within one chunk are pairwise
+    /// Chebyshev more than ENTRANCE_MIN_SPACING apart (the per-chunk thinning
+    /// guarantee — cross-border opening pairs are unconstrained by the
+    /// per-chunk pass; the global guard is the probe's density cap, §7.2).
+    /// Checked on the owner window and the seed-42 window; fails loudly if
+    /// either window has no entrances.
+    #[test]
+    fn entrance_openings_are_thinned_and_breach_the_surface() {
+        let windows: [(u32, i32, i32, i32, i32); 2] =
+            [(2644525440, 10, 8, 12, 10), (42, 0, 0, 2, 2)];
+        for &(seed, cx0, cz0, cx1, cz1) in &windows {
+            let mut terrain = Terrain::with_seed(seed);
+            let mut entrances = 0usize;
+            for cx in cx0..=cx1 {
+                for cz in cz0..=cz1 {
+                    terrain.chunk_voxels(cx, cz);
+                    let voxels = terrain.get_voxels(cx, cz).unwrap();
+                    let mut openings: Vec<(i32, i32)> = Vec::new();
+                    for x in 0..CHUNK_SIZE {
+                        for z in 0..CHUNK_SIZE {
+                            let wx = cx * CHUNK_SIZE + x;
+                            let wz = cz * CHUNK_SIZE + z;
+                            let height = terrain
+                                .height_at(wx, wz)
+                                .clamp(voxels::WORLD_FLOOR, voxels::WORLD_CEIL - 1);
+                            if voxels.get(x, height, z) == voxels::AIR {
+                                entrances += 1;
+                                openings.push((wx, wz));
+                            }
+                        }
+                    }
+                    for i in 0..openings.len() {
+                        for j in (i + 1)..openings.len() {
+                            let distance = (openings[i].0 - openings[j].0)
+                                .abs()
+                                .max((openings[i].1 - openings[j].1).abs());
+                            assert!(
+                                distance > voxels::ENTRANCE_MIN_SPACING,
+                                "seed {seed}: openings ({}, {}) and ({}, {}) in one chunk are only {distance} apart (ENTRANCE_MIN_SPACING = {})",
+                                openings[i].0,
+                                openings[i].1,
+                                openings[j].0,
+                                openings[j].1,
+                                voxels::ENTRANCE_MIN_SPACING
+                            );
+                        }
+                    }
+                }
+            }
+            assert!(
+                entrances > 0,
+                "seed {seed} window chunks ({cx0},{cz0})-({cx1},{cz1}) should contain entrance openings"
+            );
+            println!(
+                "seed {seed}: {entrances} entrance openings in chunks ({cx0},{cz0})-({cx1},{cz1})"
+            );
+        }
+    }
+
+    /// Cave-system S3 tree/plant sweep (§4.3/§7.3): no trunk or leaf voxel in
+    /// any breached column (the tree skip rule), and zero plant overlays in
+    /// breached columns (the undisturbed-surface rule — plants only grow where
+    /// the column top equals the noise height). Breach marker: AIR at the
+    /// column's noise height (water stacking above submerged columns keeps
+    /// "top < height" wrong there). Full-window sweeps on the owner window.
+    #[test]
+    fn breached_columns_carry_no_trees_or_plants() {
+        let mut terrain = Terrain::with_seed(2644525440);
+        let tree_ids = [
+            material::Material::SpruceLog as u8,
+            material::Material::OakLog as u8,
+            material::Material::BirchLog as u8,
+            material::Material::SpruceLeaves as u8,
+            material::Material::OakLeaves as u8,
+            material::Material::BirchLeaves as u8,
+        ];
+        let mut breached = 0usize;
+        for cx in 10..=12 {
+            for cz in 8..=10 {
+                terrain.chunk_voxels(cx, cz);
+                let voxels = terrain.get_voxels(cx, cz).unwrap();
+                for x in 0..CHUNK_SIZE {
+                    for z in 0..CHUNK_SIZE {
+                        let wx = cx * CHUNK_SIZE + x;
+                        let wz = cz * CHUNK_SIZE + z;
+                        let height = terrain
+                            .height_at(wx, wz)
+                            .clamp(voxels::WORLD_FLOOR, voxels::WORLD_CEIL - 1);
+                        if voxels.get(x, height, z) != voxels::AIR {
+                            continue;
+                        }
+                        breached += 1;
+                        for y in voxels::WORLD_FLOOR..voxels::WORLD_CEIL {
+                            assert!(
+                                !tree_ids.contains(&voxels.get(x, y, z)),
+                                "tree voxel at ({wx}, {y}, {wz}) in breached column"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(breached > 0, "owner window should contain breached columns");
+
+        // Plants are mesh-time overlays. A plant quad spans up to ~1 block past
+        // its column center, so per-vertex mapping mis-attributes quads that
+        // straddle a breached column; group the vertices into quads (6 each)
+        // and map each quad to its center column instead. Each plant emits
+        // exactly two quads (12 vertices), so the slice is a multiple of 6.
+        let mut plant_quads_in_breached = 0usize;
+        for cx in 10..=12 {
+            for cz in 8..=10 {
+                let mesh = voxel_mesh::build_chunk_mesh(&mut terrain, cx, cz);
+                let voxels = terrain.get_voxels(cx, cz).unwrap();
+                for quad in mesh.plants.as_chunks::<6>().0 {
+                    let mut min_x = f32::MAX;
+                    let mut max_x = f32::MIN;
+                    let mut min_z = f32::MAX;
+                    let mut max_z = f32::MIN;
+                    for vertex in quad {
+                        min_x = min_x.min(vertex.position[0]);
+                        max_x = max_x.max(vertex.position[0]);
+                        min_z = min_z.min(vertex.position[2]);
+                        max_z = max_z.max(vertex.position[2]);
+                    }
+                    let wx = ((min_x + max_x) / 2.0).floor() as i32;
+                    let wz = ((min_z + max_z) / 2.0).floor() as i32;
+                    let (pcx, pcz) = (wx.div_euclid(CHUNK_SIZE), wz.div_euclid(CHUNK_SIZE));
+                    if (pcx, pcz) != (cx, cz) {
+                        continue;
+                    }
+                    let lx = wx.rem_euclid(CHUNK_SIZE);
+                    let lz = wz.rem_euclid(CHUNK_SIZE);
+                    let height = terrain
+                        .height_at(wx, wz)
+                        .clamp(voxels::WORLD_FLOOR, voxels::WORLD_CEIL - 1);
+                    if voxels.get(lx, height, lz) == voxels::AIR {
+                        plant_quads_in_breached += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            plant_quads_in_breached, 0,
+            "plants must never grow in breached columns (entrance openings)"
+        );
+        println!(
+            "breached-column sweep: {breached} breached columns tree-free and plant-free on the owner window"
+        );
+    }
+
+    /// Cave-system S3 entrance lighting (§4.4 value seam — NOT naga syntax):
+    /// the entrance opening admits skylight (light_probe == FULL_SKY at the
+    /// opening cell), and light reaches the connected cave with decay — a cave
+    /// air cell buried beside an entrance shaft cell is lit but attenuated
+    /// (0 < sky < 15). Real terrain on the owner seed, dry entrances only
+    /// (submerged openings keep dry air under the water column with
+    /// water-attenuated light — §4.2 — and are not the §4.4 shaft case).
+    /// Fails loudly if the window has no dry entrances or no entrance with a
+    /// buried cave neighbor. The plus-shaped five-chunk window truncation
+    /// (BUG-001) is an accepted limitation: decay seams are only checked for
+    /// neighbours inside the light window (same chunk or the four orthogonal
+    /// neighbours).
+    #[test]
+    fn entrance_light_shafts_admit_skylight_and_decay() {
+        let mut terrain = Terrain::with_seed(2644525440);
+        // The owner window plus one chunk margin, so light_probe's plus-shaped
+        // five-chunk window is complete for entrances near the border.
+        for cx in 9..=13 {
+            for cz in 7..=11 {
+                terrain.chunk_voxels(cx, cz);
+            }
+        }
+        let neighbors: [(i32, i32, i32); 6] = [
+            (1, 0, 0),
+            (-1, 0, 0),
+            (0, 1, 0),
+            (0, -1, 0),
+            (0, 0, 1),
+            (0, 0, -1),
+        ];
+        let mut entrances = 0usize;
+        let mut decay_seams = 0usize;
+        for cx in 10..=12 {
+            for cz in 8..=10 {
+                let voxels = terrain.get_voxels(cx, cz).unwrap();
+                for x in 0..CHUNK_SIZE {
+                    for z in 0..CHUNK_SIZE {
+                        let wx = cx * CHUNK_SIZE + x;
+                        let wz = cz * CHUNK_SIZE + z;
+                        let height = terrain
+                            .height_at(wx, wz)
+                            .clamp(voxels::WORLD_FLOOR, voxels::WORLD_CEIL - 1);
+                        if height < SEA_LEVEL || voxels.get(x, height, z) != voxels::AIR {
+                            continue; // submerged opening or not an entrance
+                        }
+                        entrances += 1;
+                        let opening = terrain.light_probe(wx, height, wz);
+                        assert_eq!(
+                            opening,
+                            light::FULL_SKY,
+                            "entrance opening ({wx}, {wz}) at y={height} must be sky-lit"
+                        );
+                        // Walk the contiguous air run down from the opening
+                        // (the entrance shaft); every shaft cell is sky-lit.
+                        // Buried cave-air neighbours of the run are lit by the
+                        // entrance but attenuated (skylight spreads 1/block).
+                        let mut y = height;
+                        while y > voxels::WORLD_FLOOR && voxels.get(x, y, z) == voxels::AIR {
+                            for &(dx, dy, dz) in &neighbors {
+                                let nx = wx + dx;
+                                let ny = y + dy;
+                                let nz = wz + dz;
+                                let (ncx, ncz) =
+                                    (nx.div_euclid(CHUNK_SIZE), nz.div_euclid(CHUNK_SIZE));
+                                // Light-window guard (BUG-001): only neighbours
+                                // the five-chunk window actually contains, and
+                                // only chunks whose OWN plus-window is fully
+                                // generated (the owner window itself, margin
+                                // 9..13 x 7..11 around it) — a cell in a margin
+                                // chunk would fall back to the depth approx.
+                                if (ncx, ncz) != (cx, cz)
+                                    && (ncx, ncz) != (cx, cz - 1)
+                                    && (ncx, ncz) != (cx, cz + 1)
+                                    && (ncx, ncz) != (cx - 1, cz)
+                                    && (ncx, ncz) != (cx + 1, cz)
+                                {
+                                    continue;
+                                }
+                                if !(10..=12).contains(&ncx) || !(8..=10).contains(&ncz) {
+                                    continue;
+                                }
+                                let Some(nv) = terrain.get_voxels(ncx, ncz) else {
+                                    continue;
+                                };
+                                let (nlx, nlz) =
+                                    (nx.rem_euclid(CHUNK_SIZE), nz.rem_euclid(CHUNK_SIZE));
+                                if nv.get(nlx, ny, nlz) != voxels::AIR || ny >= nv.top(nlx, nlz) {
+                                    continue; // sky or solid, not a buried cave cell
+                                }
+                                let sky = terrain.light_probe(nx, ny, nz) >> 4;
+                                assert!(
+                                    (1..=14).contains(&sky),
+                                    "buried cave cell ({nx}, {ny}, {nz}) beside entrance ({wx}, {wz}) should be lit-but-attenuated, got sky {sky}"
+                                );
+                                decay_seams += 1;
+                            }
+                            y -= 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            entrances > 0,
+            "owner window should contain dry entrance openings"
+        );
+        assert!(
+            decay_seams > 0,
+            "at least one entrance should light a buried cave cell beside its shaft"
+        );
+        println!(
+            "entrance light: {entrances} dry entrances sky-lit at their openings; {decay_seams} buried cave decay seams lit-but-attenuated"
         );
     }
 

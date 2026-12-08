@@ -1450,6 +1450,159 @@ mod tests {
         );
     }
 
+    /// Cave-system S3 Discovery scenario (§7.4): walk into a cave through a
+    /// surface entrance on the owner's seed. Deterministically find an
+    /// entrance within 64 columns of the owner's shaft box (x 706..717,
+    /// z 633..635) — if none exists in the sampled window the test FAILS
+    /// loudly (no wider search, no vacuous pass) — then steer the player to
+    /// it on foot and descend through the opening. The scan runs on clean
+    /// generation (no owner edits) so the entrance found is a natural one;
+    /// the owner's dug pocket is covered by `real_terrain_pocket_lands_on_floor`.
+    /// §4.6 cases (a)/(b)/(c) are handled by the contract, not assumed: the
+    /// player is grounded below the entrance surface (cave floor) or descends
+    /// into connected cave air; never clamped to the surface, never embedded.
+    #[test]
+    fn real_terrain_walk_into_cave_from_entrance() {
+        let mut game = Game::with_seed(OWNER_SEED);
+        // Generate the owner window so the entrance scan sees real voxels.
+        for cx in 10..=12 {
+            for cz in 8..=10 {
+                game.terrain.chunk_voxels(cx, cz);
+            }
+        }
+        // Deterministic entrance scan (row-major over the window): the
+        // entrance nearest the owner's shaft box, Chebyshev distance. Breach
+        // marker: AIR at the column's noise height (the entrance pass is the
+        // only writer that clears the surface block).
+        let mut best: Option<(i32, i32)> = None;
+        let mut best_distance = i32::MAX;
+        for cx in 10..=12 {
+            for cz in 8..=10 {
+                let voxels = game.terrain.get_voxels(cx, cz).unwrap();
+                for x in 0..CHUNK_SIZE {
+                    for z in 0..CHUNK_SIZE {
+                        let wx = cx * CHUNK_SIZE + x;
+                        let wz = cz * CHUNK_SIZE + z;
+                        let height = game
+                            .terrain
+                            .height_at(wx, wz)
+                            .clamp(voxels::WORLD_FLOOR, voxels::WORLD_CEIL - 1);
+                        if voxels.get(x, height, z) != voxels::AIR {
+                            continue;
+                        }
+                        let dx = (706 - wx).max(0).max(wx - 717);
+                        let dz = (633 - wz).max(0).max(wz - 635);
+                        let distance = dx.max(dz);
+                        if distance < best_distance {
+                            best_distance = distance;
+                            best = Some((wx, wz));
+                        }
+                    }
+                }
+            }
+        }
+        let (ex, ez) = best.expect(
+            "no entrance in the owner window — the S3 entrance pass must open one near the owner's shaft box",
+        );
+        assert!(
+            best_distance <= 64,
+            "nearest entrance is {best_distance} columns from the owner's shaft box (> 64) at ({ex}, {ez})"
+        );
+        let height = game
+            .terrain
+            .height_at(ex, ez)
+            .clamp(voxels::WORLD_FLOOR, voxels::WORLD_CEIL - 1);
+
+        // Spawn on the first undisturbed column within 6 of the entrance
+        // (a breached spawn column would put the player inside a cave before
+        // the walk even starts). Prefer +x, then -x, +z, -z.
+        let mut spawn: Option<(i32, i32)> = None;
+        for distance in 1..=6 {
+            for &(ox, oz) in &[(distance, 0), (-distance, 0), (0, distance), (0, -distance)] {
+                let (sx, sz) = (ex + ox, ez + oz);
+                let (scx, scz) = (sx.div_euclid(CHUNK_SIZE), sz.div_euclid(CHUNK_SIZE));
+                if !(10..=12).contains(&scx) || !(8..=10).contains(&scz) {
+                    continue;
+                }
+                let voxels = game.terrain.get_voxels(scx, scz).unwrap();
+                let height_s = game
+                    .terrain
+                    .height_at(sx, sz)
+                    .clamp(voxels::WORLD_FLOOR, voxels::WORLD_CEIL - 1);
+                if voxels.get(
+                    sx.rem_euclid(CHUNK_SIZE),
+                    height_s,
+                    sz.rem_euclid(CHUNK_SIZE),
+                ) != voxels::AIR
+                {
+                    spawn = Some((sx, sz));
+                    break;
+                }
+            }
+            if spawn.is_some() {
+                break;
+            }
+        }
+        let (sx, sz) =
+            spawn.expect("the entrance should have an undisturbed spawn column within 6");
+        generate_nearby(&mut game, (sx + 1) as f32, (sz + 1) as f32);
+
+        let surface = game
+            .terrain
+            .ground_surface(sx as f32 + 0.5, sz as f32 + 0.5);
+        game.walking = true;
+        game.position = Vec3::new(sx as f32 + 0.5, surface + EYE_HEIGHT, sz as f32 + 0.5);
+        game.yaw = 0.0;
+        game.pitch = 0.0;
+        game.keys.insert(KeyCode::KeyW);
+        let mut prev_y = game.position.y;
+        let mut max_rise = 0.0_f32;
+        let mut descended = false;
+        for frame in 0..800 {
+            // Steer at the entrance column center each frame
+            // (forward = (sin yaw, 0, -cos yaw)).
+            let dx = (ex as f32 + 0.5) - game.position.x;
+            let dz = (ez as f32 + 0.5) - game.position.z;
+            game.yaw = dx.atan2(-dz).to_degrees();
+            game.update(0.05);
+            assert_core_not_embedded(&game);
+            let rise = game.position.y - prev_y;
+            prev_y = game.position.y;
+            assert!(
+                rise <= RISE_BOUND,
+                "frame {frame}: clamped upward by {rise:.4} — falling into a cave is fine, clamping to the surface is not"
+            );
+            max_rise = max_rise.max(rise);
+            let feet = game.position.y - EYE_HEIGHT;
+            let over_entrance =
+                game.position.x.floor() as i32 == ex && game.position.z.floor() as i32 == ez;
+            if over_entrance && feet < height as f32 {
+                descended = true;
+            }
+            if descended && game.grounded {
+                break;
+            }
+        }
+        assert!(
+            descended,
+            "the player should descend through the entrance at ({ex}, {ez}); ended at {:?}",
+            game.position
+        );
+        assert!(
+            game.grounded,
+            "the player should land in the cave below the entrance; ended at {:?}",
+            game.position
+        );
+        let feet = game.position.y - EYE_HEIGHT;
+        assert!(
+            feet < height as f32,
+            "the player must end below the entrance surface ({height}), not clamped to it; feet={feet}"
+        );
+        println!(
+            "walk-into-cave: entrance ({ex}, {ez}) surface {height}, {best_distance} columns from the shaft box; landed on feet {feet:.2}; max rise {max_rise:.4}"
+        );
+    }
+
     // --- Async voxel streaming (master plan Step 1 / finding D1) ---
 
     const SIM_DT: f32 = 1.0 / 60.0;

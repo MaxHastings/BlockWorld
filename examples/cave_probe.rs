@@ -15,6 +15,8 @@
 //!                     >= 60% of the window's 4x4-chunk region tiles. Fails
 //!                     on BOTH sides: undershoot (sealed again) and overshoot
 //!                     (Swiss-cheese surface).
+//!   --gate-reachability  surface-definition cave cells reachable from open
+//!                     sky >= 15% (S3 gate, §7.2/§8).
 //!   --gate-seamless   cave-level (below-crust) air pairs across every
 //!                     internal chunk border are contiguous — the S2
 //!                     seamlessness acceptance side (order-independence is
@@ -190,7 +192,10 @@ fn cave_cell(region: &Region, wx: i32, wy: i32, wz: i32) -> bool {
     wy >= WORLD_FLOOR && wy <= region.crusts[c] && region.grid[region.idx(wx, wy, wz)] == S_AIR
 }
 
-/// Flood-fill result for one cave-cell definition.
+/// Flood-fill result for one cave-cell definition. `comp_of` maps every grid
+/// cell to its component index (-1 when the cell is not cave air);
+/// `comp_min_y` is the deepest (lowest) Y per component — the entrance-to-
+/// network quality report (§7.1) reads both.
 struct Conn {
     sizes: Vec<usize>,
     seeds: Vec<usize>,
@@ -198,6 +203,8 @@ struct Conn {
     truncated_cells: usize,
     pocket_cells: usize,
     hist: [usize; 6],
+    comp_of: Vec<i32>,
+    comp_min_y: Vec<i32>,
 }
 
 /// 6-connected components of cave air under `def`, over the window bounded by
@@ -213,8 +220,10 @@ fn flood_components(
 ) -> Conn {
     let (w, d, h) = (region.w, region.d, region.h);
     region.visited = vec![0; w * d * h];
+    let mut comp_of: Vec<i32> = vec![-1; w * d * h];
     let mut comp_sizes: Vec<usize> = Vec::new();
     let mut comp_seeds: Vec<usize> = Vec::new();
+    let mut comp_min_y: Vec<i32> = Vec::new();
     let mut truncated: Vec<bool> = Vec::new();
     let mut queue: VecDeque<usize> = VecDeque::new();
     for wx in wx0..=wx_end {
@@ -232,14 +241,17 @@ fn flood_components(
                 let comp = comp_sizes.len();
                 comp_sizes.push(0);
                 comp_seeds.push(id);
+                comp_min_y.push(WORLD_CEIL);
                 truncated.push(false);
                 region.visited[id] = 1;
+                comp_of[id] = comp as i32;
                 queue.clear();
                 queue.push_back(id);
                 let mut size = 0usize;
                 while let Some(cur) = queue.pop_front() {
                     size += 1;
                     let (px, py, pz) = region.decode(cur);
+                    comp_min_y[comp] = comp_min_y[comp].min(py);
                     if px == wx0 || px == wx_end || pz == wz0 || pz == wz_end {
                         truncated[comp] = true;
                     }
@@ -257,6 +269,7 @@ fn flood_components(
                         let nid = region.idx(nx, ny, nz);
                         if region.grid[nid] == S_AIR && region.visited[nid] == 0 {
                             region.visited[nid] = 1;
+                            comp_of[nid] = comp as i32;
                             queue.push_back(nid);
                         }
                     }
@@ -300,13 +313,15 @@ fn flood_components(
         truncated_cells,
         pocket_cells,
         hist,
+        comp_of,
+        comp_min_y,
     }
 }
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 6 {
         eprintln!(
-            "usage: cave_probe SEED CX0 CZ0 CX1 CZ1 [--shaft X0 X1 Z0 Z1 Y0 Y1] [--slice-z Z] [--slice-y Y] [--mesh-stats] [--gate-entrances] [--gate-seamless]"
+            "usage: cave_probe SEED CX0 CZ0 CX1 CZ1 [--shaft X0 X1 Z0 Z1 Y0 Y1] [--slice-z Z] [--slice-y Y] [--mesh-stats] [--gate-entrances] [--gate-seamless] [--gate-reachability]"
         );
         std::process::exit(2);
     }
@@ -322,6 +337,7 @@ fn main() {
     let mut mesh_stats = false;
     let mut gate_entrances = false;
     let mut gate_seamless = false;
+    let mut gate_reachability = false;
     let mut i = 6;
     while i < args.len() {
         match args[i].as_str() {
@@ -354,6 +370,10 @@ fn main() {
             }
             "--gate-seamless" => {
                 gate_seamless = true;
+                i += 1;
+            }
+            "--gate-reachability" => {
+                gate_reachability = true;
                 i += 1;
             }
             other => {
@@ -657,6 +677,7 @@ fn main() {
     }
 
     // ---- Connectivity: 6-connected components of cave air (dual definition) ----
+    let mut surface_conn: Option<Conn> = None;
     for def in [CaveDef::Crust, CaveDef::Surface] {
         let conn = flood_components(&mut region, def, wx0, wz0, wx_end, wz_end);
         let mut sizes = conn.sizes.clone();
@@ -743,10 +764,14 @@ fn main() {
                 );
             }
         }
+        if def == CaveDef::Surface {
+            surface_conn = Some(conn);
+        }
     }
 
     // ---- Surface reachability: BFS from sky through all air (one flood,
     //      counted per cave-cell definition) ----
+    let mut gate_failures: Vec<String> = Vec::new();
     region.visited = vec![0; w * d * h];
     let mut queue: VecDeque<usize> = VecDeque::new();
     for wx in wx0..=wx_end {
@@ -822,6 +847,11 @@ fn main() {
             "  cave cells reachable from open sky: {sky_reached_caves} ({reach_pct:.2}%) — target >= {TARGET_REACHABILITY_PCT}% [{reach_mark}, S3 gate, report-only here]",
         );
         println!("  cave cells directly touching sky: {entrance_cells}");
+        if gate_reachability && def == CaveDef::Surface && reach_pct < TARGET_REACHABILITY_PCT {
+            gate_failures.push(format!(
+                "surface reachability {reach_pct:.2}% below the {TARGET_REACHABILITY_PCT}% target (S3 gate, §7.2)"
+            ));
+        }
     }
 
     // ---- Chunk-boundary continuity (cave-level pairs separated from sky
@@ -952,18 +982,29 @@ fn main() {
 
     // ---- Entrance (breached-column) counts: per 4x4-chunk region tile +
     //      global density (S1 hardening). A column counts as an entrance when
-    //      its voxel top is below the noise height — the entrance pass clears
-    //      the surface block, so the top drops. Pre-S3 this is 0 everywhere.
-    //      Gate runs behind --gate-entrances (two-sided, loud). ----
+    //      its surface cell (y == the noise height) is AIR — the entrance pass
+    //      is the only writer that clears the surface block. (The pre-S3
+    //      marker "voxel top < noise height" is wrong post-S3 for ocean-floor
+    //      openings: fill_water stacks water above a breached submerged
+    //      column, so its top is SEA_LEVEL > height — §4.2. Pre-S3 both
+    //      markers give 0 everywhere.) Gate runs behind --gate-entrances
+    //      (two-sided, loud). ----
     let tiles_x = ((cx1 - cx0 + 1) + ENTRANCE_REGION_CHUNKS - 1) / ENTRANCE_REGION_CHUNKS;
     let tiles_z = ((cz1 - cz0 + 1) + ENTRANCE_REGION_CHUNKS - 1) / ENTRANCE_REGION_CHUNKS;
     let mut tile_counts = vec![0usize; (tiles_x * tiles_z) as usize];
     let mut entrance_columns = 0usize;
+    let mut entrances_dry = 0usize;
+    let mut entrances_submerged = 0usize;
     for wx in wx0..=wx_end {
         for wz in wz0..=wz_end {
             let c = region.col(wx, wz);
-            if region.tops[c] < region.heights[c] {
+            if region.grid[region.idx(wx, region.heights[c], wz)] == S_AIR {
                 entrance_columns += 1;
+                if region.heights[c] >= SEA_LEVEL {
+                    entrances_dry += 1;
+                } else {
+                    entrances_submerged += 1;
+                }
                 let tx = ((wx - wx0) / (ENTRANCE_REGION_CHUNKS * CHUNK_SIZE)) as usize;
                 let tz = ((wz - wz0) / (ENTRANCE_REGION_CHUNKS * CHUNK_SIZE)) as usize;
                 tile_counts[tx * tiles_z as usize + tz] += 1;
@@ -975,9 +1016,9 @@ fn main() {
     let density_pct = entrance_columns as f64 / total_cols as f64 * 100.0;
     let cap_pct = 100.0 / ENTRANCE_CAP_COLUMNS as f64;
     let floor_fraction = tiles_with as f64 / tiles_total.max(1) as f64;
-    println!("ENTRANCES (breached columns: voxel top < noise height):");
+    println!("ENTRANCES (breached columns: AIR at the column's noise height):");
     println!(
-        "  entrance columns: {entrance_columns} | density {density_pct:.3}% of {total_cols} columns | cap {cap_pct:.3}% (1 per {ENTRANCE_CAP_COLUMNS} columns) [{}]",
+        "  entrance columns: {entrance_columns} (dry {entrances_dry} / submerged ocean-floor {entrances_submerged}) | density {density_pct:.3}% of {total_cols} columns | cap {cap_pct:.3}% (1 per {ENTRANCE_CAP_COLUMNS} columns) [{}]",
         if density_pct <= cap_pct {
             "under cap"
         } else {
@@ -1004,7 +1045,52 @@ fn main() {
         );
     }
 
-    let mut gate_failures: Vec<String> = Vec::new();
+    // ---- Entrance-to-network quality (report-only, §7.1): per entrance, the
+    //      size of the component its opening connects to and the depth it
+    //      reaches (deepest cell below the entrance's surface height). An
+    //      entrance whose component is a small pocket reads as an integration
+    //      failure even while the band gate is green — this is the owner-facing
+    //      number that would expose it. ----
+    if let Some(conn) = &surface_conn {
+        let mut count = 0usize;
+        let mut total_size = 0usize;
+        let mut into_big = 0usize;
+        let mut depth_sum = 0i64;
+        let mut depth_max = 0i32;
+        for wx in wx0..=wx_end {
+            for wz in wz0..=wz_end {
+                let c = region.col(wx, wz);
+                let height = region.heights[c];
+                let id = region.idx(wx, height, wz);
+                if region.grid[id] != S_AIR {
+                    continue;
+                }
+                count += 1;
+                let comp = conn.comp_of[id];
+                if comp < 0 {
+                    continue;
+                }
+                let comp = comp as usize;
+                let size = conn.sizes[comp];
+                total_size += size;
+                if size >= 100 {
+                    into_big += 1;
+                }
+                let depth = height - conn.comp_min_y[comp];
+                depth_sum += depth as i64;
+                depth_max = depth_max.max(depth);
+            }
+        }
+        if count > 0 {
+            println!(
+                "ENTRANCE-TO-NETWORK QUALITY (report-only, §7.1): {count} entrances | mean connected component {:.0} cells | entrances into components >= 100 cells: {into_big} ({:.1}%) | depth reached below the entrance surface: mean {:.1}, max {depth_max}",
+                total_size as f64 / count as f64,
+                into_big as f64 / count as f64 * 100.0,
+                depth_sum as f64 / count as f64
+            );
+        }
+    }
+
     if gate_entrances {
         if density_pct > cap_pct {
             gate_failures.push(format!(

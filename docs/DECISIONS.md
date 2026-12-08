@@ -249,3 +249,46 @@ below is recorded here and can be vetoed at any time.
     asserted at the new baseline with owner-visible acceptance per M3/M5).
     Owner-visible acceptance recorded here; the cave-style decision itself
     remains an owner playtest item (S2 playtest criteria in the design doc).
+
+30. **Golden chunk hashes re-pointed again at cave-system S3, under the #29
+    citation.** The S3 entrance pass opens entrances inside the seed-42 dry-guard
+    chunks too (spec §7.5: "every later slice that changes generation … re-checks
+    the guard and re-points it under the same DECISIONS citation if it drifts"),
+    and the S3 reachability tuning raised `CAVE_BREACH_DEPTH` 6 → 12 (candidate
+    mass), which also changes seed-42 generation. New baseline asserted by
+    `golden_chunk_hashes_guard_consolidation`: (0, 1) `0x5e861d06efeb924a`,
+    (1, 1) `0xb5debfd430359667` (S2-era values `0xe8a5d6290b9e9b42` /
+    `0xfb8932f6797601c5`; intermediate S3-breach-6 values
+    `0x367db0e357a4f925` / `0xfad22ff55c649acc` were never the final committed
+    constants). After re-pointing the guard resumes catching unintended drift.
+    Owner-visible acceptance recorded here; the entrance-frequency and
+    reachability decisions themselves remain owner playtest items (#31 + the S3
+    playtest criteria in the design doc).
+
+31. **Reachability concession itemized at cave-system S3 (owner accept/reject).**
+    The §7.2 target "cave cells reachable from a surface opening ≥ 15%" is MET on
+    the cross-check windows (seed 42: 15.70%; seed 987654: 29.68%) but NOT on the
+    owner window: best measured **13.83%** after exhausting the §3.3 entrance
+    tuning ladder. Measured tuning attempts on the owner window (all with the
+    shallow gate ≥16% and the entrance band passing): `ENTRANCE_MIN_SPACING` 6 → 5
+    (13.66%, entrances 223) → back to 6; `CAVE_BREACH_DEPTH` 6 (13.64%) → 8
+    (13.76%) → 12 (13.83%, CHOSEN); `SHALLOW_CARVER_FRACTION` 0.6 → 0.75 (13.84%
+    at breach 12, 13.87% at breach 8 — no material benefit and a thin shallow
+    margin at 16.0%; rejected, the S2 value 0.6 stands). Why unreachable with
+    the stated knobs (structural, measured): dry entrances connect only to cave
+    components that contain shallow (candidate) cells; ~43.6% of the owner-window
+    cave air sits in deep components with NO cell at depth ≤ 12 (no entrance can
+    ever touch them), and the owner window's ocean-floor openings (63 of 232)
+    connect large networks that the air-reach model cannot count — water blocks
+    it, and §4.2 documents that only openings above sea level are reachable by
+    swimming. The owner-facing quality metric shows the integration failure mode
+    (§7.1 "entrances into shallow pockets / pebbles") is NOT present: entrances
+    lead into real networks — mean connected component 28,390 cells, 94.0% of
+    entrances into components ≥ 100 cells, mean depth reached 28.1, max 79.
+    Per the §7.2 concession mechanics: the owner decides at playtest — accept
+    (the bound updates to the recorded number under this citation; the probe check
+    stays, downgraded to report) or reject (the slice reverts or the constants are
+    re-tuned at the owner's direction). Either way the tree stays green; the
+    probe assertion is never deleted or silently weakened. The automated suite
+    carries NO failing check for this target (the concession never leaves a
+    failing automated check in the tree).

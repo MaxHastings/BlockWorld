@@ -171,6 +171,7 @@ pub fn generate_chunk(terrain: &Terrain, chunk_x: i32, chunk_z: i32) -> ChunkVox
         }
     }
     carve_caves(&mut voxels, terrain, chunk_x, chunk_z, &heights);
+    entrance_pass(&mut voxels, &heights);
     place_ores(&mut voxels, terrain, chunk_x, chunk_z);
     super::trees::stamp_trees(terrain, &mut voxels, chunk_x, chunk_z);
     fill_water(&mut voxels, &heights);
@@ -396,6 +397,9 @@ const MAX_WALK_STEPS: i32 = 200;
 const CARVE_RADIUS_H: i32 = 2;
 const CARVE_RADIUS_V_LO: i32 = 1;
 const CARVE_RADIUS_V_HI: i32 = 2;
+/// S3 tuning: the §3.2 default 0.6 stands. 0.75 measured depth-8 columns at
+/// 15.9% (< 16% shallow gate) on the owner window — a priority-1 conflict,
+/// resolved by the §7.2 priority order (shallow wins), not by concession.
 const SHALLOW_CARVER_FRACTION: f64 = 0.6;
 const SHALLOW_START_DEPTH_LO: i32 = 3;
 const SHALLOW_START_DEPTH_HI: i32 = 7;
@@ -656,6 +660,86 @@ fn carve_at(ctx: &mut CarveChunk, wx: i32, wy: f32, wz: i32, vr: i32) {
                 if ctx.voxels.get(lx, cell_y, lz) != AIR {
                     ctx.voxels.set(lx, cell_y, lz, AIR);
                 }
+            }
+        }
+    }
+}
+
+// --- Cave-system S3: the entrance pass (§3.3, rewritten by critic round 1) ---
+//
+// One deterministic, two-phase, PURE function of the chunk's post-carve
+// snapshot and the pinned scan order — never of generation order or neighbour
+// state. Carving itself never breaches the surface (the ceiling stays
+// height - 3 at all times); shallow-starting carvers supply the candidate
+// mass, and this pass is the ONLY mechanism that makes openings, so the cap
+// applies uniformly. Greedy thinning is scan-order sensitive in general —
+// that is intended: the contract is determinism, not scan-order invariance
+// (spec §7.3 purity = same-seed determinism + chunk-order independence;
+// scan-reversal is an optional report, never a gate).
+
+/// Candidate depth: a column is an entrance candidate when it has >= 1 carved
+/// cell at depth <= CAVE_BREACH_DEPTH. S3 tuning: the §3.2 default 6 measured
+/// reachability 13.64% (< 15% gate) on the owner window; raised to 8, then 12
+/// — deeper connection points belong to larger components, and the cleared
+/// shaft itself adds depth <= 8 air (see the spec change log). Shallow-starting
+/// carvers supply the candidate mass; carving itself never breaches (ceiling
+/// stays height - 3).
+const CAVE_BREACH_DEPTH: i32 = 12;
+/// Thinning knob (§3.2/§3.3): a kept candidate blocks every column within
+/// Chebyshev radius ENTRANCE_MIN_SPACING. The probe is the arbiter of the
+/// resulting density against the §7.2 two-sided band; the §3.2 default 6
+/// stands (T=5 measured: reachability unchanged at 13.66%, density 0.605% —
+/// extra entrances land in already-connected components; see spec change log).
+pub(crate) const ENTRANCE_MIN_SPACING: i32 = 6;
+
+fn entrance_pass(voxels: &mut ChunkVoxels, heights: &[i32; (CHUNK_SIZE * CHUNK_SIZE) as usize]) {
+    // Phase 1 — candidate set (read-only snapshot scan). Pinned scan order:
+    // row-major, x outer then z inner (the heights-array order). A column is
+    // a candidate iff it has a carved cell at depth <= CAVE_BREACH_DEPTH; the
+    // shallowest carved cell (highest AIR in the candidate band) is what the
+    // opening connects down into.
+    let mut candidates: Vec<(i32, i32, i32)> = Vec::new();
+    for x in 0..CHUNK_SIZE {
+        for z in 0..CHUNK_SIZE {
+            let height = heights[(x * CHUNK_SIZE + z) as usize];
+            let crust = (height - 3).min(WORLD_CEIL - 1);
+            let breach_lo = (height - CAVE_BREACH_DEPTH).max(WORLD_FLOOR + 1);
+            if breach_lo > crust {
+                continue;
+            }
+            let mut shallowest = None;
+            for y in (breach_lo..=crust).rev() {
+                if voxels.get(x, y, z) == AIR {
+                    shallowest = Some(y);
+                    break;
+                }
+            }
+            if let Some(y) = shallowest {
+                candidates.push((x, z, y));
+            }
+        }
+    }
+
+    // Phase 2 — thin over the pinned scan order (the predicate reads only the
+    // kept list, never voxels, so applying inline is identical to applying
+    // after; the result is a pure function of the snapshot + scan order).
+    // Phase 3 — apply (own footprint only): clear each kept column from its
+    // shallowest carved cell up to and INCLUDING the surface block (y ==
+    // height). Never above height: the opening replaces the surface block,
+    // it never sits above it.
+    let mut kept: Vec<(i32, i32, i32)> = Vec::new();
+    for (x, z, shallowest) in candidates {
+        let isolated = kept
+            .iter()
+            .all(|&(kx, kz, _)| (x - kx).abs().max((z - kz).abs()) > ENTRANCE_MIN_SPACING);
+        if !isolated {
+            continue;
+        }
+        kept.push((x, z, shallowest));
+        let height = heights[(x * CHUNK_SIZE + z) as usize];
+        for y in shallowest..=height {
+            if voxels.get(x, y, z) != AIR {
+                voxels.set(x, y, z, AIR);
             }
         }
     }

@@ -6,7 +6,7 @@ use super::light::{compute, WindowLight};
 use super::map::column_at;
 use super::material::{is_opaque_id, BlockClass, Material};
 use super::mesh::{plant_at, plant_quads, ChunkMesh, Vertex};
-use super::voxels::{ChunkVoxels, AIR, WORLD_FLOOR};
+use super::voxels::{ChunkVoxels, AIR, WORLD_CEIL, WORLD_FLOOR};
 use super::{Terrain, CHUNK_SIZE, SEA_LEVEL};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -449,7 +449,10 @@ fn face_material(material: u8, face: Face) -> Material {
 /// topmost solid is GrassTop, the cell above it is open air, and that surface is
 /// above sea level. This keeps plants off dug holes, placed blocks, tree trunks,
 /// ocean floors, and desert sand, while species still follows the moisture/
-/// meadow rules of `column_at`. Trees are generated as voxels (terrain/trees.rs).
+/// meadow rules of `column_at`. Cave-system S3 (§4.3) adds the undisturbed-
+/// surface rule: the column top must equal the noise column height, so plants
+/// never grow inside entrance openings (a breached column has top < height).
+/// Trees are generated as voxels (terrain/trees.rs).
 fn add_vegetation(terrain: &Terrain, chunk_x: i32, chunk_z: i32, mesh: &mut ChunkMesh) {
     let Some(voxels) = terrain.get_voxels(chunk_x, chunk_z) else {
         return;
@@ -466,6 +469,13 @@ fn add_vegetation(terrain: &Terrain, chunk_x: i32, chunk_z: i32, mesh: &mut Chun
                 || voxels.get(x, top, z) != Material::GrassTop as u8
                 || voxels.get(x, top + 1, z) != AIR
             {
+                continue;
+            }
+            // Undisturbed-surface rule (§4.3): an entrance opening (or any
+            // other disturbance) drops the column top below the noise height;
+            // plants only grow where the surface is intact.
+            let height = terrain.height_at(wx, wz).clamp(WORLD_FLOOR, WORLD_CEIL - 1);
+            if top != height {
                 continue;
             }
             let column = column_at(terrain, wx, wz);

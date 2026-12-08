@@ -94,8 +94,12 @@ flagged risks and bugs had no ledger and died in prose — the N1/N2 lineage).
   `SceneFrame::new` (render/scene.rs), `trilinear` and `place_blob`
   (terrain/voxels.rs), `face_ao` (terrain/voxel_mesh.rs). A proper fix needs a
   signature refactor (struct params) — not mechanical, not forced here; each
-  site carries a documented `#[allow]` with a tracking comment. Disposition:
-  **open** (refactor in a cycle that touches these functions anyway).
+  site carries a documented `#[allow]` with a tracking comment. Cave-system S3
+  note: `stamp`/`fill_leaves` (terrain/trees.rs) carried a FIFTH undocumented
+  `#[allow]` site; the S3 refactor (Species struct + StampCtx methods) removed
+  it without a signature-refactor cost — the documented 4 sites are unchanged.
+  Disposition: **open** (refactor in a cycle that touches these functions
+  anyway).
 - **BUG-018** — `cargo clippy --locked --all-targets -- -D warnings` still
   fails on the untracked `examples/cave_probe.rs` (manual_range_contains at
   the `wy >= WORLD_FLOOR && wy < WORLD_CEIL` check, ~line 71 after the fmt
@@ -110,6 +114,21 @@ flagged risks and bugs had no ledger and died in prose — the N1/N2 lineage).
   diagnosis", and clippy `--all-targets -D warnings` is fully green. The probe
   was used for the cave-redesign diagnosis at seeds 2644525440/42/987654
   (numbers in `docs/design/cave-system.md` §1).
+- **BUG-019** — Mesher sustained benchmark (`profile_worker_persistent_cache_vs_fresh`)
+  measured above the 110 ms/chunk budget at cave-system S3: 3 of 9 standalone
+  runs over budget (113.2, 115.2, 158.8 ms/chunk; sustained median 98.8, other
+  runs 92.3-103.7). Machine load averages were 8-12 during the runs (rustc/Chrome
+  contention) — the benchmark is timing-sensitive under parallel load by its own
+  documentation, and the over-budget runs did not reproduce on re-run (BUG-016
+  discipline: re-run before concluding; only re-run failures are defects). The
+  mesher did NOT regress structurally at S3: face count +1.1% (entrances), and
+  the sustained median is at/below the historical 101.2-104.1 range (DECISIONS
+  #18). Per §6.2 ("trigger = any measured run above 110 ms/chunk — a BUGS.md
+  defect per M5, never a footnote") this fires the pre-committed fallback
+  ladder. Source: docs/design/cave-system.md §6.2 + S3 change-log entry.
+  Disposition: **open** — the pre-committed fix is ladder rung 1: the S4a
+  column-span scan (budget-neutral, voxel-identical); the S4a slice records the
+  post-fix headroom and re-measurement.
 
 ### Accepted limitations
 
