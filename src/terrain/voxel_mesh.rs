@@ -4,9 +4,9 @@
 
 use super::light::{compute, WindowLight};
 use super::map::column_at;
-use super::material::{BlockClass, Material};
+use super::material::{is_opaque_id, BlockClass, Material};
 use super::mesh::{plant_at, plant_quads, ChunkMesh, Vertex};
-use super::voxels::{AIR, WORLD_CEIL, WORLD_FLOOR};
+use super::voxels::{AIR, ChunkVoxels, WORLD_FLOOR};
 use super::{Terrain, CHUNK_SIZE};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,24 +48,38 @@ fn hides_face(self_class: BlockClass, neighbor: u8) -> bool {
 }
 
 fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> ChunkMesh {
-    // Ensure the chunk and its four orthogonal neighbours exist so border
-    // culling is exact. Every face neighbour of a block in this chunk lives in
-    // one of these five chunks.
+    // Generate the full 3x3 neighbourhood: border culling and light use the
+    // plus-shaped five, but corner ambient occlusion needs the diagonals too.
     for dx in -1i32..=1 {
         for dz in -1i32..=1 {
-            if dx.abs() + dz.abs() <= 1 {
-                terrain.chunk_voxels(chunk_x + dx, chunk_z + dz);
-            }
+            terrain.chunk_voxels(chunk_x + dx, chunk_z + dz);
         }
     }
 
-    // Hold direct references to the five chunks so the inner loop indexes the
-    // voxel arrays instead of hashing a chunk key per neighbour test.
-    let target = terrain.get_voxels(chunk_x, chunk_z).unwrap();
-    let north = terrain.get_voxels(chunk_x, chunk_z - 1).unwrap();
-    let south = terrain.get_voxels(chunk_x, chunk_z + 1).unwrap();
-    let west = terrain.get_voxels(chunk_x - 1, chunk_z).unwrap();
-    let east = terrain.get_voxels(chunk_x + 1, chunk_z).unwrap();
+    // Hold direct references so the inner loop indexes voxel arrays instead of
+    // hashing a chunk key per neighbour test. window[dz + 1][dx + 1].
+    let window: [[&ChunkVoxels; 3]; 3] = [
+        [
+            terrain.get_voxels(chunk_x - 1, chunk_z - 1).unwrap(),
+            terrain.get_voxels(chunk_x, chunk_z - 1).unwrap(),
+            terrain.get_voxels(chunk_x + 1, chunk_z - 1).unwrap(),
+        ],
+        [
+            terrain.get_voxels(chunk_x - 1, chunk_z).unwrap(),
+            terrain.get_voxels(chunk_x, chunk_z).unwrap(),
+            terrain.get_voxels(chunk_x + 1, chunk_z).unwrap(),
+        ],
+        [
+            terrain.get_voxels(chunk_x - 1, chunk_z + 1).unwrap(),
+            terrain.get_voxels(chunk_x, chunk_z + 1).unwrap(),
+            terrain.get_voxels(chunk_x + 1, chunk_z + 1).unwrap(),
+        ],
+    ];
+    let target = window[1][1];
+    let north = window[0][1];
+    let south = window[2][1];
+    let west = window[1][0];
+    let east = window[1][2];
 
     let origin_x = chunk_x * CHUNK_SIZE;
     let origin_z = chunk_z * CHUNK_SIZE;
@@ -83,7 +97,8 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
             let wx = origin_x + x;
             let wz = origin_z + z;
 
-            for y in WORLD_FLOOR..WORLD_CEIL {
+            let top = target.top(x, z);
+            for y in WORLD_FLOOR..=top {
                 let material = target.get(x, y, z);
                 if material == AIR {
                     continue;
@@ -148,6 +163,9 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
                         y,
                         wz,
                         &window_light,
+                        &window,
+                        origin_x,
+                        origin_z,
                     );
                 }
                 // Bottom face (-Y): skip the world floor, nothing is below it.
@@ -167,6 +185,9 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
                         y,
                         wz,
                         &window_light,
+                        &window,
+                        origin_x,
+                        origin_z,
                     );
                 }
                 // North face (-Z)
@@ -186,6 +207,9 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
                         y,
                         wz,
                         &window_light,
+                        &window,
+                        origin_x,
+                        origin_z,
                     );
                 }
                 // South face (+Z)
@@ -205,6 +229,9 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
                         y,
                         wz,
                         &window_light,
+                        &window,
+                        origin_x,
+                        origin_z,
                     );
                 }
                 // West face (-X)
@@ -224,6 +251,9 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
                         y,
                         wz,
                         &window_light,
+                        &window,
+                        origin_x,
+                        origin_z,
                     );
                 }
                 // East face (+X)
@@ -243,6 +273,9 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
                         y,
                         wz,
                         &window_light,
+                        &window,
+                        origin_x,
+                        origin_z,
                     );
                 }
             }
@@ -261,6 +294,90 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
 /// old mesher's rock walls. Material varies per face: grass shows its green
 /// top and grassy sides, snow its white top and snowed sides, logs their
 /// bark on the sides and rings on the caps.
+#[inline]
+fn occludes(
+    window: &[[&ChunkVoxels; 3]; 3],
+    origin_x: i32,
+    origin_z: i32,
+    cell: [i32; 3],
+) -> bool {
+    let rx = cell[0] - origin_x;
+    let rz = cell[2] - origin_z;
+    let (dx, lx) = if rx < 0 {
+        (0usize, rx + CHUNK_SIZE)
+    } else if rx >= CHUNK_SIZE {
+        (2usize, rx - CHUNK_SIZE)
+    } else {
+        (1usize, rx)
+    };
+    let (dz, lz) = if rz < 0 {
+        (0usize, rz + CHUNK_SIZE)
+    } else if rz >= CHUNK_SIZE {
+        (2usize, rz - CHUNK_SIZE)
+    } else {
+        (1usize, rz)
+    };
+    let material = window[dx][dz].get(lx, cell[1], lz);
+    is_opaque_id(material)
+}
+
+/// Per-corner ambient occlusion: three opaque neighbors in the face's
+/// neighbor plane darken a corner (0..3 levels, 3 = fully open).
+fn face_ao(
+    window: &[[&ChunkVoxels; 3]; 3],
+    origin_x: i32,
+    origin_z: i32,
+    normal: [f32; 3],
+    positions: [[f32; 3]; 4],
+    wx: i32,
+    wy: i32,
+    wz: i32,
+) -> [f32; 4] {
+    let block = [wx, wy, wz];
+    let neighbor = [
+        wx + normal[0] as i32,
+        wy + normal[1] as i32,
+        wz + normal[2] as i32,
+    ];
+    let mut ao = [3.0f32; 4];
+    for corner in 0..4 {
+        let p = positions[corner];
+        let mut offsets = [0i32; 3];
+        let mut side_cells = [[0i32; 3]; 2];
+        let mut tangent = 0;
+        for axis in 0..3 {
+            if normal[axis] != 0.0 {
+                continue;
+            }
+            let direction = if p[axis] == block[axis] as f32 {
+                -1
+            } else {
+                1
+            };
+            let mut cell = neighbor;
+            cell[axis] += direction;
+            side_cells[tangent] = cell;
+            tangent += 1;
+            offsets[axis] = direction;
+        }
+        let side1 = occludes(window, origin_x, origin_z, side_cells[0]);
+        let side2 = occludes(window, origin_x, origin_z, side_cells[1]);
+        if side1 && side2 {
+            ao[corner] = 0.0;
+            continue;
+        }
+        let corner_cell = [
+            neighbor[0] + offsets[0],
+            neighbor[1] + offsets[1],
+            neighbor[2] + offsets[2],
+        ];
+        let corner_occluded = occludes(window, origin_x, origin_z, corner_cell);
+        ao[corner] = 3.0 - side1 as u32 as f32 - side2 as u32 as f32 - corner_occluded as u32 as f32;
+    }
+    ao
+}
+
+#[allow(clippy::too_many_arguments)]
 fn emit_face(
     vertices: &mut Vec<Vertex>,
     normal: [f32; 3],
@@ -271,6 +388,9 @@ fn emit_face(
     wy: i32,
     wz: i32,
     window_light: &WindowLight,
+    ao_window: &[[&ChunkVoxels; 3]; 3],
+    origin_x: i32,
+    origin_z: i32,
 ) {
     let material = face_material(material, face);
     let light = window_light.light_at(
@@ -278,6 +398,7 @@ fn emit_face(
         wy + normal[1] as i32,
         wz + normal[2] as i32,
     );
+    let ao = face_ao(ao_window, origin_x, origin_z, normal, positions, wx, wy, wz);
     let uv = match face {
         Face::Top | Face::Bottom => [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
         Face::Side => {
@@ -297,8 +418,15 @@ fn emit_face(
             ]
         }
     };
-    for i in [0, 1, 2, 0, 2, 3] {
-        vertices.push(Vertex::new(positions[i], normal, uv[i], material as u32, light as u32));
+    for corner in [0usize, 1, 2, 0, 2, 3] {
+        vertices.push(Vertex::new(
+            positions[corner],
+            normal,
+            uv[corner],
+            material as u32,
+            light as u32,
+            ao[corner],
+        ));
     }
 }
 
@@ -355,6 +483,7 @@ fn add_vegetation(terrain: &Terrain, chunk_x: i32, chunk_z: i32, mesh: &mut Chun
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::terrain::voxels::WORLD_CEIL;
 
     /// A terrain whose chunk (0, 0) is generated then cleared to air, so tests
     /// can place isolated blocks and count exactly the faces that are emitted.
@@ -513,6 +642,29 @@ mod tests {
         // water emits five faces (its bottom hides against the stone).
         assert_eq!(mesh.terrain.len(), 36);
         assert_eq!(mesh.water.len(), 30);
+    }
+
+    #[test]
+    fn isolated_block_has_full_ambient_light() {
+        let mut terrain = cleared_chunk();
+        set(&mut terrain, 10, 10, 10, Material::Stone as u8);
+        let mesh = build_terrain_faces(&mut terrain, 0, 0);
+        assert!(mesh.terrain.iter().all(|vertex| vertex.ao == 3.0));
+    }
+
+    #[test]
+    fn diagonal_neighbor_darkens_corners() {
+        let mut terrain = cleared_chunk();
+        set(&mut terrain, 10, 10, 10, Material::Stone as u8);
+        set(&mut terrain, 11, 11, 10, Material::Stone as u8);
+        let mesh = build_terrain_faces(&mut terrain, 0, 0);
+        // The top-face corner nearest the diagonal block sees one opaque side
+        // cell in the neighbor plane: level 2.
+        assert!(mesh.terrain.iter().any(|vertex| vertex.ao == 2.0));
+        assert!(mesh
+            .terrain
+            .iter()
+            .all(|vertex| (0.0..=3.0).contains(&vertex.ao)));
     }
 
     #[test]

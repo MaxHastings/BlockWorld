@@ -9,6 +9,7 @@ struct VertexInput {
     @location(2) uv: vec2<f32>,
     @location(3) material: u32,
     @location(4) light: u32,
+    @location(5) ao: f32,
 };
 
 struct VertexOutput {
@@ -18,6 +19,7 @@ struct VertexOutput {
     @location(2) uv: vec2<f32>,
     @location(3) @interpolate(flat) material: u32,
     @location(4) @interpolate(flat) light: u32,
+    @location(5) ao: f32,
 };
 
 struct ShadowVertexOutput {
@@ -47,6 +49,7 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     output.uv = input.uv;
     output.material = input.material;
     output.light = input.light;
+    output.ao = input.ao;
     return output;
 }
 
@@ -175,7 +178,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let sky = f32(input.light >> 4);
     let block = f32(input.light & 0xFu);
     let brightness = max(sky, block) / 15.0;
-    let lit = albedo * (uniforms.ambient.rgb + sun + moon) * brightness;
+    let ao_brightness = 1.0 - (3.0 - input.ao) / 6.0;
+    let lit = albedo * ao_brightness * (uniforms.ambient.rgb + sun + moon) * brightness;
     let view_direction = normalize(input.relative_position);
     var fog = sky_color(view_direction);
     var visibility = 1.0 - smoothstep(260.0, 430.0, distance);

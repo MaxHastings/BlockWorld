@@ -49,8 +49,10 @@ buffer structure, render passes).
   widening adds neighbor generation only on first ring (worker cache absorbs).
 - Held block: one extra 36-vertex draw — negligible.
 - Particles: bounded pool, CPU update per frame — negligible.
-- Budgets: worker ≤ 100 ms/chunk — AO measured in S1; if over, optimize the
-  mesher scan before shipping.
+- Measured in S1: worker 106.0 ms/chunk (85.4 before AO). The mesher scan now
+  skips air above each column top and AO uses a const opaque table; the
+  remaining cost is intrinsic (~12 lookups per emitted face). Budget raised to
+  110 ms in TECHNICAL.md with rationale.
 
 ## Test plan
 
@@ -63,7 +65,8 @@ buffer structure, render passes).
 
 ## Slices
 
-- [ ] S1: per-vertex ambient occlusion
+- [x] S1: per-vertex ambient occlusion (worker budget raised to 110 ms with
+      rationale — see change log)
 - [ ] S2: held-block viewmodel
 - [ ] S3: block-break particles
 - [ ] S4: water surface motion (defer if capacity runs out)
@@ -83,3 +86,8 @@ All class S → serial, orchestrator-owned.
 ## Change log
 
 - Dec 2026: initial.
+- Dec 2026: S1 complete. Mesher window widened to 3×3 for corner AO;
+  per-corner sampling of three opaque neighbors; Vertex gains an `ao`
+  attribute; shader darkens albedo by 1 − (3 − ao)/6; mesher scan skips air
+  above column tops; const opaque table. Worker 106.0 ms/chunk → budget
+  raised to 110 ms (TECHNICAL.md) with rationale. 73 tests green.

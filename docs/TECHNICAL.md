@@ -12,8 +12,10 @@ must satisfy. Companion to `PRODUCT.md` (what/why) and `docs/ARCHITECTURE.md`
 
 ## Performance budgets (seeded from Dec 2026 measurements — propose targets)
 
-- Worker chunk build (generate + mesh): ≤ ~100 ms/chunk steady state
-  (currently ~69 ms with the persistent worker cache)
+- Worker chunk build (generate + mesh): ≤ ~110 ms/chunk steady state
+  (currently ~106 ms with caves, water, and AO; raised from 100 ms because the
+  worker still outpaces every movement speed — fly-max ≈ 0.6 chunks/sec vs
+  capacity ≈ 9.4 chunks/sec — and the main-thread boundary hitch is unchanged)
 - Main-thread hitch on chunk-boundary crossing: ≤ ~100 ms (currently ~80 ms;
   first optimization candidate if caves/water push it over)
 - Frame rate: 60 fps on the dev machine at view radius 6 (to be verified per

@@ -91,7 +91,7 @@ impl Material {
         Self::DiamondOre,
     ];
 
-    pub fn class(self) -> BlockClass {
+    pub const fn class(self) -> BlockClass {
         match self {
             Self::TallGrass | Self::Dandelion | Self::OxeyeDaisy | Self::Cornflower => {
                 BlockClass::Plant
@@ -158,6 +158,23 @@ impl Material {
             _ => Self::Stone,
         }
     }
+}
+
+/// Opaque-class lookup by material id; class checks dominate AO sampling.
+const IS_OPAQUE_ID: [bool; 256] = {
+    let mut table = [false; 256];
+    let mut index = 0;
+    while index < Material::ALL.len() {
+        let material = Material::ALL[index];
+        table[material as u32 as usize] = material.class() as u32 == BlockClass::Opaque as u32;
+        index += 1;
+    }
+    table
+};
+
+#[inline]
+pub fn is_opaque_id(material: u8) -> bool {
+    IS_OPAQUE_ID[material as usize]
 }
 
 // Layer order matches Material. Keep the supplied images intact: the GPU
