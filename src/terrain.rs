@@ -7,6 +7,16 @@ pub const CHUNK_SIZE: i32 = 64;
 pub const VIEW_RADIUS: i32 = 6;
 /// Water surfaces here; terrain below it floods into oceans and lakes.
 pub const SEA_LEVEL: i32 = 0;
+/// Numerical tolerance on step climbs (master plan Step 2a / finding D2).
+/// `walk_support` snaps `position.y = support + EYE_HEIGHT`, so the feet can
+/// land a hair below the true integer (e.g. `(3.0 + 1.7) - 1.7 = 2.9999998`).
+/// The step-limit comparison then treats a 1-block step as a wall at exactly
+/// heights 3 and 63 — a permanent stuck. This epsilon widens the step limit so
+/// the climb succeeds at every height. It is a numerical tolerance, not a feel
+/// constant: physics constants (`MAX_STEP_HEIGHT`, `WATER_STEP_HEIGHT`) are
+/// unchanged. Placed here (not game.rs) so `can_occupy` and `walk_support`
+/// share one definition.
+pub const STEP_EPSILON: f32 = 1e-3;
 #[path = "terrain/blocks.rs"]
 pub mod blocks;
 #[path = "terrain/map.rs"]
@@ -311,18 +321,18 @@ impl Terrain {
             .unwrap_or(voxels::WORLD_FLOOR as f32)
     }
 
-    /// Top of the highest support below the feet that the player can stand on
-    /// or step onto: the top face of the highest solid whose top is at or below
-    /// `feet_y + max_step_height`. Ceilings and overhangs above that limit are
-    /// excluded, so walking underground rests on the cave floor instead of being
-    /// teleported to the surface (consolidation finding N1 / Step 3.1). A
-    /// one-block step lifts the player; `ground_surface`/`column_surface` keep
-    /// their column-top semantics for spawn. Returns the world floor when
-    /// nothing supports the feet.
-    pub fn walk_support(&self, x: f32, z: f32, feet_y: f32, max_step_height: f32) -> f32 {
-        let wx = x.floor() as i32;
-        let wz = z.floor() as i32;
-        let step_limit = feet_y + max_step_height;
+    /// Top of the highest solid in a block column whose top face is at or
+    /// below `step_limit` — the support a walking player can stand on or step
+    /// onto in that column. Ceilings and overhangs above the limit are excluded.
+    /// Returns the world floor when nothing qualifies. Shared by `walk_support`
+    /// and `can_occupy`'s candidate-lift computation (master plan Step 2a).
+    ///
+    /// Ungenerated chunk: fall back to the heightmap column top, capped by the
+    /// step limit — never report a support above the limit, so a player below
+    /// the surface (cave or dug shaft while the chunk is still generating)
+    /// steps up gradually instead of being clamped up to the surface
+    /// (master plan Step 1 / finding D1).
+    pub fn column_support(&self, wx: i32, wz: i32, step_limit: f32) -> f32 {
         let (cx, cz) = (wx.div_euclid(CHUNK_SIZE), wz.div_euclid(CHUNK_SIZE));
         if let Some(voxels) = self.get_voxels(cx, cz) {
             let lx = wx.rem_euclid(CHUNK_SIZE);
@@ -339,13 +349,25 @@ impl Terrain {
             }
             return voxels::WORLD_FLOOR as f32;
         }
-        // Ungenerated chunk: fall back to the heightmap column top, foot-aware.
-        // Never return a support more than one step above the feet, so a player
-        // below the surface (cave or dug shaft while the chunk is still
-        // generating) steps up gradually instead of being clamped up to the
-        // surface (master plan Step 1 / finding D1).
         let surface = (self.height_at(wx, wz) + 1) as f32;
-        surface.min(feet_y + max_step_height)
+        surface.min(step_limit)
+    }
+
+    /// Top of the highest support below the feet that the player can stand on
+    /// or step onto: the top face of the highest solid whose top is at or below
+    /// `feet_y + max_step_height`. Ceilings and overhangs above that limit are
+    /// excluded, so walking underground rests on the cave floor instead of being
+    /// teleported to the surface (consolidation finding N1 / Step 3.1). A
+    /// one-block step lifts the player; `ground_surface`/`column_surface` keep
+    /// their column-top semantics for spawn. Returns the world floor when
+    /// nothing supports the feet.
+    ///
+    /// The step epsilon keeps a 1-block step climbable even when the feet snap
+    /// a hair below the true integer (master plan Step 2a / finding D2).
+    pub fn walk_support(&self, x: f32, z: f32, feet_y: f32, max_step_height: f32) -> f32 {
+        let wx = x.floor() as i32;
+        let wz = z.floor() as i32;
+        self.column_support(wx, wz, feet_y + max_step_height + STEP_EPSILON)
     }
 
     /// Drop cached voxel chunks more than `radius` chunks away from
