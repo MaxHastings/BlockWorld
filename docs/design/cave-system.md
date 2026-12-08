@@ -1597,3 +1597,90 @@ measured 0) — corrected (§1.2).
   -D warnings exit 0; build --release warning-free (third-party `block`
   future-incompat notice exempt); test --release 149 passed, 0 failed, 2
   ignored. Automated gates green — pending owner verification.
+- 2026-12-08 (implementation critic, M6 handover pass): independent
+  verification of the executor's S2–S6 claims before handover. CI re-run at
+  f03fb7d: fmt exit 0; clippy --locked --all-targets -D warnings exit 0
+  (third-party `block` notice exempt); build warning-free; tests 149 passed /
+  2 ignored. Test-count progression verified by diff: zero tests deleted
+  across the whole src tree at any point in the run; exactly 9 added
+  (142 → 151 test functions: +1 S2, +4 S3, +3 S4, +1 S5). Probe re-runs
+  reproduced every recorded gate figure exactly: owner-window entrances 232
+  (0.629%, dry 169 / submerged 63) with --gate-entrances exit 0; seed 42 253
+  (0.686%) and seed 987654 249 (0.675%) exit 0; --gate-seamless exit 0 on all
+  three windows (cave-level border pairs contiguous); --ravines 32 → 5/32
+  (15.6%), gates (a)+(b) PASS, owner region (1,1) 0 ravine columns; porosity
+  7.60% crust / 7.47% surface; pockets 0.23%; depth-8 columns 16.2%;
+  entrance-to-network quality mean 28,390 cells / 94.0% ≥ 100-cell comps; mesh
+  seam terrain 2,101,740 / plants 11,736 / water 54,288 (matches the S4a
+  look-identical record). High-stakes tests re-run green with the recorded
+  numbers: `real_terrain_walk_into_cave_from_entrance` (entrance (719,620),
+  surface 39, 13 columns from the shaft box, landed feet 36.0, max rise 0.0 —
+  genuinely walks from a real entrance into the cave and lands below the
+  surface, never clamped, fails loudly without an entrance within 64 columns);
+  water rule (325,827 water cells above tops / ≤ sea level; 345,621 sub-sea
+  cave cells dry AIR); ore (35,117 cells, floating 0); bedrock (73,728
+  columns); ravine connectivity (bottom (2755,-6,252), flood 661 cells);
+  golden guard asserts the #30 hashes with the #29/#30 citations in the
+  comment and DECISIONS; `real_terrain_pocket_lands_on_floor` kept green
+  without rewrite, `assert_core_not_embedded` untouched (game.rs diff is
+  additive only). Perf re-measured standalone (machine load 5–8): voxel worker
+  17.6 ms/chunk, mesher sustained 92.6 ms/chunk — within the recorded quiet
+  range (91.2–97.7); BUG-019's fixed disposition corroborated. Vocabulary lint
+  (M1): no banned completion declarations in the run's commit messages, this
+  doc's change-log entries, or DECISIONS #29–31 (the single "completes the S2
+  rework" hit describes a probe sub-repair, not a build declaration).
+
+  FINDING 1 — REACHABILITY concession re-measurement (DECISIONS #31 premise
+  NOT robust; escalated to the orchestrator/owner, not rewritten here):
+  `CAVE_BREACH_DEPTH` is a §3.3 tuning rung, and the S3 ladder explored only
+  6 → 8 → 12. Critic measured the untried values on the owner window (probe is
+  the arbiter): breach 16 → 13.91% reachability (surface def); T=5 at breach
+  12 → 13.87%; breach 20 → 18.88% PASS; breach 24 → 19.10% PASS — with
+  entrance density 0.768% / 0.833% (cap 1.562%, floor met), depth-8 columns
+  16.4% / 16.5% (≥ 16% PASS), porosity 7.48% / 7.50% (inside the 4–8% band),
+  and BETTER entrance quality (breach 20: mean component 33,947 cells, 95.4%
+  into ≥ 100-cell comps, mean depth 34.3). Full suite at breach 20: 148
+  passed / 1 failed — the only failure is the golden-guard drift (§7.5
+  anticipates a re-baseline for any generation change). So "≥ 15% unreachable
+  after exhausting the ladder" is REFUTED: a ladder rung (breach ≥ 20) meets
+  the target with every other gate green. The concession was NOT re-tuned in
+  this pass — adopting it changes generation (golden re-baseline), changes the
+  owner-facing entrance density, needs a DECISIONS #31 amendment, and needs a
+  mesher re-measurement (more entrance shafts) — an orchestrator/owner decision,
+  itemized here for visibility (F11). The structural-cause claim (~43.6% of
+  cave air in components with no cell at depth ≤ 12) is accurate AT breach ≤
+  12 only; it does not establish unreachability at deeper breach depths.
+
+  FINDING 2 — stale lighting figures in the S3 change-log entry above: it
+  records "122 dry entrances sky-lit ... 1,104 buried cave decay seams", but
+  the test prints 169 / 1,496 at HEAD. The test code is unchanged S3 → HEAD
+  and the owner-window generation is unchanged (S4 tests-only, S4a mesher-only,
+  S5's ravine roll did not fire in region (1,1) — probe-verified), so the
+  recorded figures cannot come from the committed S3 code; they read as
+  mid-tuning measurements. The test's assertions are unaffected (green at both
+  states). Corrected figures for the record: 169 dry entrances sky-lit / 1,496
+  decay seams lit-but-attenuated.
+
+  FINDING 3 — reachability-definition citation mix in DECISIONS #31: the owner
+  figure 13.83% is the SURFACE definition (crust-bound 13.73%), while the
+  cross-check figures 15.70% / 29.68% are CRUST-bound (surface 15.81% /
+  29.78%); the probe's --gate-reachability uses the surface definition. Both
+  definitions pass on the cross-checks and fail on the owner window, so no
+  verdict changes — recorded for consistency; whoever amends #31 should cite
+  one definition.
+
+  FINDING 4 — coverage-table honesty: §7.1's design-time names
+  `cave_entrances_exist_at_owner_seed` and `cave_connectivity_targets_hold`
+  were never created as tests. The entrance-existence contract is carried by
+  `entrance_openings_are_thinned_and_breach_the_surface` (asserts entrances > 0
+  on the owner and seed-42 windows) plus the two-sided probe gate; the pocket
+  fraction is probe-report-only (0.23% PASS — no automated test gates it). The
+  handover coverage table must cite the real test names, not the §7.1 names.
+
+  Small fixes committed with this entry: the cave_probe ravine-detection header
+  comment said "run >= 30" while the code (and the inline comment) use >= 40 —
+  corrected; BUG-017's ledger undercounted the allow sites — `emit_face`
+  (terrain/voxel_mesh.rs) carries a fifth undocumented `#[allow]` added
+  pre-cave-run in the Phase 7 S1 AO commit 9a4de693 (QA.md's "four documented
+  allows" is inaccurate — five exist); tracking comment added + ledger note
+  appended (docs/BUGS.md). CI re-run green at the critic commit.

@@ -106,8 +106,15 @@ flagged risks and bugs had no ledger and died in prose — the N1/N2 lineage).
   note: `stamp`/`fill_leaves` (terrain/trees.rs) carried a FIFTH undocumented
   `#[allow]` site; the S3 refactor (Species struct + StampCtx methods) removed
   it without a signature-refactor cost — the documented 4 sites are unchanged.
-  Disposition: **open** (refactor in a cycle that touches these functions
-  anyway).
+  Implementation-critic note (Dec 2026, handover pass): the ledger UNDERCOUNTS
+  the allow sites — `emit_face` (terrain/voxel_mesh.rs) carries a fifth
+  undocumented `#[allow]`, added pre-cave-run in the Phase 7 S1 AO commit
+  `9a4de693` (the AO params grew the signature past the lint threshold); it is
+  not one of the 4 firing sites because it was allowed from birth, but QA.md's
+  "four documented `#[allow]`s remain the only ledgered exception" is
+  inaccurate — five exist. The code comment is now added (this pass); the
+  refactor should cover all five sites. Disposition: **open** (refactor in a
+  cycle that touches these functions anyway).
 - **BUG-018** — `cargo clippy --locked --all-targets -- -D warnings` still
   fails on the untracked `examples/cave_probe.rs` (manual_range_contains at
   the `wy >= WORLD_FLOOR && wy < WORLD_CEIL` check, ~line 71 after the fmt

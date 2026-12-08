@@ -1370,7 +1370,7 @@ fn main() {
     // Deterministic region offsets from the world origin: region i ->
     // (rx, rz) = (i % side, i / side), side = ceil(sqrt(N)). A ravine column
     // is a breached column (AIR at its noise height) with >= 2 orthogonal
-    // breached neighbours AND a contiguous air run >= 30 cells down from the
+    // breached neighbours AND a contiguous air run >= 40 cells down from the
     // surface. The neighbour criterion alone is NOT sufficient: entrance
     // openings cluster across chunk borders (cross-border pairs are
     // unconstrained by the per-chunk thinning pass) and can present 2+

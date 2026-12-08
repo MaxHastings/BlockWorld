@@ -433,7 +433,10 @@ fn face_ao(
     ao
 }
 
-#[allow(clippy::too_many_arguments)]
+// Fifth too_many_arguments site — pre-dates the cave run (added in the
+// Phase 7 S1 AO commit 9a4de693, which grew the signature by 3 params);
+// undocumented in BUG-017 until the implementation-critic pass (Dec 2026).
+#[allow(clippy::too_many_arguments)] // signature refactor tracked: BUGS.md BUG-017
 fn emit_face(
     vertices: &mut Vec<Vertex>,
     normal: [f32; 3],
