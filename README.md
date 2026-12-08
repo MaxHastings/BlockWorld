@@ -41,7 +41,7 @@ The same commands work on macOS and Windows. The first build downloads dependenc
 
 Flight is the default. Walking adds gravity, jumping, and voxel-body collision — you can walk into caves and under overhangs, auto-step over one-block ledges at any height, and climb out of water onto beaches instead of getting stuck at the shore; swimming into a sheer cliff keeps you in the water rather than embedding you in it. Terrain below sea level floods into oceans and lakes with sandy beaches — walk into shallows or hold Space to swim, with a blue-tinted view underwater. Caves honeycomb the underground; away from skylight they read as a dim silhouette instead of pure black, and a placed torch lights them. Trees are breakable voxel blocks placed per biome (oak, birch, spruce); ground plants are still unbreakable scenery overlays. Viewpoint files store camera and scene settings.
 
-Known limitations: light is computed over a five-chunk window, so sources two or more chunks away and diagonal corners do not propagate (a torch at a chunk border is fine — regression-tested); water is static and player-placeable, but placed water cannot be broken yet (see `docs/DECISIONS.md` #16); torches are solid for physics and raycast, so you cannot walk through them.
+Known limitations (each tracked in `docs/BUGS.md` with its owner-visible acceptance): light is computed over a five-chunk window, so sources two or more chunks away and diagonal corners do not propagate (BUG-001, accepted per DECISIONS #18); water is static and player-placeable (BUG-002, DECISIONS #3), but placed water cannot be broken yet (BUG-003, DECISIONS #16); torches are solid for physics and raycast, so you cannot walk through them (BUG-004, open — owner call pending).
 
 ## Project layout
 

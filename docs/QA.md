@@ -132,11 +132,17 @@ Every phase ends with a playtest by the product owner. Baseline checklist
 - [ ] `--seed` reproduces a landscape; viewpoint save/load works
 - [ ] Phase-specific items from the design doc checklist
 
-## Bug tracking
+## Bug tracking (adopted Dec 2026, post-mortem M3)
 
-Proposal (confirm): GitHub Issues on the repo for anything not fixed in the
-current slice; light labels (`bug`, `perf`, `feel`). Alternative: in-repo
-`BUGS.md` if we prefer zero external tooling.
+`docs/BUGS.md` is the append-only defect ledger: id, source (file:line or doc
+section), description, disposition ∈ {open, accepted-limitation, fixed(commit)}.
+Every audit/plan finding, every owner-reported defect, and every "known
+limitation" gets an entry in the cycle it was found. A cycle may not close with
+any entry "open" unless the entry cites an owner-visible acceptance (a
+DECISIONS.md id or an OWNER_FEEDBACK entry). "Known limitation" in docs requires
+a ledger id + owner-visible acceptance note — it is a status requiring owner
+acceptance, not a shipping valve. GitHub Issues remain not assumed; the
+in-repo ledger replaces the old "Proposal (confirm)".
 
 ## Release gate (per phase)
 
