@@ -85,6 +85,11 @@ flagged risks and bugs had no ledger and died in prose — the N1/N2 lineage).
   `paced_flight_sim_keeps_frames_cheap_while_the_worker_inserts` — both assert
   max update frame ≤ 10 ms and are load-sensitive). Disposition: **open** —
   if it recurs, identify the failing test under load first.
+  Recurrence (2026-12-08, critic round 1 gate at commit `cbe1b52`): a third
+  instance — one of four consecutive full gate runs failed (139 passed / 1
+  failed; the failing test was not captured before the rerun), three runs
+  green (140 passed, 2 ignored), docs-only change. Same signature; the
+  recurrence rule above now applies with a second data point.
 - **BUG-017** — `clippy::too_many_arguments` fires at 4 sites:
   `SceneFrame::new` (render/scene.rs), `trilinear` and `place_blob`
   (terrain/voxels.rs), `face_ao` (terrain/voxel_mesh.rs). A proper fix needs a
