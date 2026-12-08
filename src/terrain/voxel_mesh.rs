@@ -430,6 +430,11 @@ fn emit_face(
     }
 }
 
+/// The side texture a block shows (held-block icon, UI previews).
+pub fn side_material(material: u8) -> Material {
+    face_material(material, Face::Side)
+}
+
 fn face_material(material: u8, face: Face) -> Material {
     match (material, face) {
         (0, Face::Top) => Material::GrassTop,

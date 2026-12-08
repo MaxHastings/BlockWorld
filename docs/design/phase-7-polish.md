@@ -67,7 +67,7 @@ buffer structure, render passes).
 
 - [x] S1: per-vertex ambient occlusion (worker budget raised to 110 ms with
       rationale — see change log)
-- [ ] S2: held-block viewmodel
+- [x] S2: held-block viewmodel (isometric icon, lower-right, follows hotbar)
 - [ ] S3: block-break particles
 - [ ] S4: water surface motion (defer if capacity runs out)
 - [ ] S5: README + docs updates
@@ -91,3 +91,7 @@ All class S → serial, orchestrator-owned.
   attribute; shader darkens albedo by 1 − (3 − ao)/6; mesher scan skips air
   above column tops; const opaque table. Worker 106.0 ms/chunk → budget
   raised to 110 ms (TECHNICAL.md) with rationale. 73 tests green.
+- Dec 2026: S2 complete. Isometric held-block icon in the lower-right NDC
+  corner (vs_held/fs_held, depth-always pass, face shading from normals);
+  texture follows the hotbar via `side_material`; cutout materials (leaves,
+  torch) alpha-test correctly. 73 tests green.

@@ -15,7 +15,9 @@ mod sky;
 
 use crate::game::Game;
 use crate::terrain::material::{BlockClass, Material, ShadowPolicy, WIND_AMPLITUDE};
+use crate::terrain::mesh::Vertex;
 use crate::terrain::Terrain;
+use crate::terrain::voxel_mesh::side_material;
 use chunks::{vertex_layout, ChunkCache};
 use scene::{SceneFrame, Uniforms};
 use shadows::{CASCADE_COUNT, SHADOW_MAP_SIZE};
@@ -27,11 +29,13 @@ pub struct Renderer {
     config: wgpu::SurfaceConfiguration,
     terrain_pipeline: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
+    held_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     terrain_bind_group: wgpu::BindGroup,
     sky_bind_group: wgpu::BindGroup,
     uniform_buffer: wgpu::Buffer,
+    held_buffer: wgpu::Buffer,
     shadow_map: ShadowMap,
     depth_view: wgpu::TextureView,
     chunks: ChunkCache,
@@ -169,6 +173,12 @@ impl Renderer {
             label: Some("camera sky and lighting"),
             contents: bytemuck::bytes_of(&Uniforms::zeroed()),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let held_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("held block buffer"),
+            size: 18 * std::mem::size_of::<Vertex>() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
         let terrain_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("terrain bindings"),
@@ -416,6 +426,44 @@ impl Renderer {
             multiview: None,
             cache: None,
         });
+        let held_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("held block pipeline"),
+            layout: Some(&pipeline_layout(
+                &device,
+                "held pipeline layout",
+                &terrain_layout,
+            )),
+            vertex: wgpu::VertexState {
+                module: &terrain_shader,
+                entry_point: Some("vs_held"),
+                buffers: &[vertex_layout()],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &terrain_shader,
+                entry_point: Some("fs_held"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth24Plus,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::Always,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview: None,
+            cache: None,
+        });
         let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("geometry directional shadow pipeline"),
             layout: Some(&pipeline_layout(
@@ -507,11 +555,13 @@ impl Renderer {
             config,
             terrain_pipeline,
             water_pipeline,
+            held_pipeline,
             shadow_pipeline,
             sky_pipeline,
             terrain_bind_group,
             sky_bind_group,
             uniform_buffer,
+            held_buffer,
             shadow_map,
             depth_view,
             chunks: ChunkCache::new(profile)
@@ -738,6 +788,11 @@ impl Renderer {
                     pass.draw(0..mesh.vertex_count, 0..1);
                 }
             }
+            let held = held_vertices(side_material(game.selected_material as u8) as u32, aspect);
+            self.queue.write_buffer(&self.held_buffer, 0, bytemuck::cast_slice(&held));
+            pass.set_pipeline(&self.held_pipeline);
+            pass.set_vertex_buffer(0, self.held_buffer.slice(..));
+            pass.draw(0..held.len() as u32, 0..1);
         }
         if profile_gpu && self.timestamp_inside_encoders {
             if let Some(queries) = &self.gpu_queries {
@@ -819,6 +874,39 @@ fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGrou
             min_binding_size: None,
         },
         count: None,
+    }
+}
+
+/// Isometric held-block icon in NDC space, lower-right corner.
+fn held_vertices(icon_material: u32, aspect: f32) -> Vec<Vertex> {
+    // Isometric cube in square coordinates mapped into the lower-right NDC.
+    const SCALE: f32 = 0.1636;
+    let project = |sx: f32, sy: f32| {
+        [sx * SCALE / aspect + 0.8, (sy + 0.6) * SCALE - 0.8, 0.0]
+    };
+    let t = project(0.0, 0.5);
+    let r = project(0.5, 0.0);
+    let b = project(0.0, -0.5);
+    let l = project(-0.5, 0.0);
+    let bl = project(-0.5, -1.2);
+    let bd = project(0.0, -1.7);
+    let br = project(0.5, -1.7);
+    let mut vertices = Vec::with_capacity(18);
+    push_face(&mut vertices, [t, r, b, l], [0.0, 1.0, 0.0], icon_material);
+    push_face(&mut vertices, [l, b, bd, bl], [-1.0, 0.0, 0.0], icon_material);
+    push_face(&mut vertices, [b, r, br, bd], [0.0, 0.0, 1.0], icon_material);
+    vertices
+}
+
+fn push_face(
+    vertices: &mut Vec<Vertex>,
+    corners: [[f32; 3]; 4],
+    normal: [f32; 3],
+    material: u32,
+) {
+    let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    for i in [0usize, 1, 2, 0, 2, 3] {
+        vertices.push(Vertex::new(corners[i], normal, uv[i], material, 0, 3.0));
     }
 }
 

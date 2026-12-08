@@ -194,3 +194,27 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
     return vec4<f32>(mix(fog, lit, visibility), alpha);
 }
+
+struct HeldOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) @interpolate(flat) normal: vec3<f32>,
+    @location(2) @interpolate(flat) material: u32,
+};
+
+@vertex
+fn vs_held(input: VertexInput) -> HeldOutput {
+    var output: HeldOutput;
+    output.clip_position = vec4<f32>(input.position, 1.0);
+    output.uv = input.uv;
+    output.normal = input.normal;
+    output.material = input.material;
+    return output;
+}
+
+@fragment
+fn fs_held(input: HeldOutput) -> @location(0) vec4<f32> {
+    let texel = surface_texel(input.uv, input.material);
+    let shade = 0.55 + 0.45 * max(dot(input.normal, vec3<f32>(0.4, 0.8, 0.45)), 0.0);
+    return vec4<f32>(texel.rgb * shade, 1.0);
+}
