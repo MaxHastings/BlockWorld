@@ -30,10 +30,11 @@ cargo test --release    # must be all green
 
 Each item of the consolidation plan's §6 checklist maps to a named, green test:
 
-1. **Swim in ocean** (3.3/3.4): `swimmer_climbs_out_onto_a_beach`,
-   `a_deep_water_cliff_stays_unclimbable`, `swim_up_speed_is_bounded_by_swim_velocity`,
-   `sink_speed_is_clamped_at_sink_speed`, `player_never_sinks_through_the_floor`,
-   `surface_bobbing_is_stable_over_100_seconds`, `water_does_not_block_movement`
+1. **Swim in ocean** (3.3/3.4): `falling_into_water_engages_swim_physics`,
+   `swimmer_climbs_out_onto_a_beach`, `a_deep_water_cliff_stays_unclimbable`,
+   `swim_up_speed_is_bounded_by_swim_velocity`, `sink_speed_is_clamped_at_sink_speed`,
+   `player_never_sinks_through_the_floor`, `surface_bobbing_is_stable_over_100_seconds`,
+   `water_does_not_block_movement`
 2. **Torch at chunk border** (5.2): `torch_light_crosses_chunk_border`
 3. **Viewpoint + world interaction** (1.1): `same_seed_viewpoint_keeps_edits_without_backup`,
    `viewpoint_different_seed_backs_up_live_world`, `save_with_backup_rotates_differing_seed`,

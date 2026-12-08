@@ -1003,4 +1003,45 @@ mod tests {
         assert!(min_y > -5.0, "player sank too deep; min_y={}", min_y);
         assert!(max_y < 10.0, "player flew too high; max_y={}", max_y);
     }
+
+    #[test]
+    fn falling_into_water_engages_swim_physics() {
+        // Water fills y in -29..=10 (surface block at y=10) over a stone bed at
+        // -30; the player starts in air above it and falls in — the §6 item-1
+        // transition "fall into a flooded column -> in-water physics engages".
+        let mut game = cleared_game();
+        let voxels = game.terrain.chunk_voxels(0, 0);
+        for x in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                voxels.set(x, -30, z, Material::Stone as u8);
+                for y in -29..=10 {
+                    voxels.set(x, y, z, Material::Water as u8);
+                }
+            }
+        }
+        game.walking = true;
+        game.position = Vec3::new(32.5, 20.0 + EYE_HEIGHT, 32.5); // feet at 20, in air
+        assert!(!game.camera_in_water(), "player starts above the water in air");
+
+        // Fall until the camera enters the water.
+        let mut entered = false;
+        for _ in 0..200 {
+            game.update(0.05);
+            if game.camera_in_water() {
+                entered = true;
+                break;
+            }
+        }
+        assert!(entered, "a player falling into a flooded column should enter the water");
+
+        // In-water physics is engaged: the vertical velocity is held within the
+        // swim clamps (water gravity + sink/swim limits), not land free-fall.
+        assert!(game.camera_in_water());
+        assert!(
+            game.vertical_velocity >= -SINK_SPEED - 0.001
+                && game.vertical_velocity <= SWIM_VELOCITY + 0.001,
+            "in-water velocity should stay within the swim clamps; got {}",
+            game.vertical_velocity
+        );
+    }
 }
