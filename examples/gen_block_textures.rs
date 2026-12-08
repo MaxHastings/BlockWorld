@@ -104,8 +104,51 @@ fn birch_side(seed: u32) -> RgbaImage {
     image
 }
 
+/// Mostly-transparent torch: a stick with a flame tip (alpha-tested cutout).
+fn torch(seed: u32) -> RgbaImage {
+    let mut image = RgbaImage::new(SIZE, SIZE);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let mut color = [0u8; 3];
+            let mut alpha = 0u8;
+            if (7..=8).contains(&x) && y >= 8 {
+                color = if hash(x, y, seed) % 4 == 0 {
+                    [104, 76, 44]
+                } else {
+                    [128, 96, 56]
+                };
+                alpha = 255;
+            } else if (6..=9).contains(&x) && (4..=8).contains(&y) {
+                let d = (x as i32 - 7).abs() + (y as i32 - 6).abs();
+                if d <= 3 {
+                    color = if d <= 1 { [255, 240, 150] } else { [255, 150, 40] };
+                    alpha = 255;
+                }
+            }
+            image.put_pixel(x, y, Rgba([color[0], color[1], color[2], alpha]));
+        }
+    }
+    image
+}
+
+/// Stone base with colored speckles.
+fn ore(base: [u8; 3], speck: [u8; 3], seed: u32) -> RgbaImage {
+    let mut image = RgbaImage::new(SIZE, SIZE);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let color = if hash(x, y, seed) % 100 < 18 {
+                speck
+            } else {
+                shade(base, jitter(x, y, seed + 5, 6))
+            };
+            image.put_pixel(x, y, Rgba([color[0], color[1], color[2], 255]));
+        }
+    }
+    image
+}
+
 fn main() {
-    let textures: [(&str, RgbaImage); 10] = [
+    let textures: [(&str, RgbaImage); 16] = [
         ("sand", noisy([219, 211, 160], 11, 6)),
         ("gravel", noisy([136, 132, 127], 22, 14)),
         ("bedrock", noisy([88, 88, 92], 33, 18)),
@@ -116,6 +159,12 @@ fn main() {
         ("log_birch_top", log_top([216, 213, 204], [178, 168, 148], 88)),
         ("leaves_birch_cutout", leaves([124, 152, 62], 99, 10)),
         ("water", noisy([52, 108, 190], 110, 4)),
+        ("torch", torch(121)),
+        ("coal_ore", ore([128, 128, 130], [32, 32, 34], 131)),
+        ("iron_ore", ore([128, 128, 130], [196, 146, 116], 132)),
+        ("gold_ore", ore([128, 128, 130], [232, 192, 64], 133)),
+        ("lapis_ore", ore([128, 128, 130], [52, 86, 180], 134)),
+        ("diamond_ore", ore([128, 128, 130], [120, 222, 222], 135)),
     ];
     for (name, image) in textures {
         let path = format!("res/blocks/{name}.png");
