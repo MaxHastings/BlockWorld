@@ -152,7 +152,8 @@ impl Game {
         // yet generated (foot-aware in walk_support, never lifting more than a
         // step), so the worker never stalls the main thread.
         self.voxel_stream.drain(&mut self.terrain);
-        self.voxel_stream.request(&self.terrain, self.position.x, self.position.z);
+        self.voxel_stream
+            .request(&self.terrain, self.position.x, self.position.z);
         // Evict voxel chunks far from the player so the main-thread cache stays
         // bounded as the player explores instead of growing without limit.
         // Collision (PLAYER_RADIUS 0.28) and raycasts (reach 5.0) only ever
@@ -191,7 +192,11 @@ impl Game {
             // A swimming player gets a larger step allowance so they can climb
             // out of water onto beach-band land instead of being stuck at the
             // shore (consolidation finding N2 / Step 3.3).
-            let step_height = if in_water { WATER_STEP_HEIGHT } else { MAX_STEP_HEIGHT };
+            let step_height = if in_water {
+                WATER_STEP_HEIGHT
+            } else {
+                MAX_STEP_HEIGHT
+            };
             let movement = horizontal * (4.0 * speed_factor * dt);
             if self.can_occupy(
                 self.position.x + movement.x,
@@ -202,10 +207,20 @@ impl Game {
                 self.position.x += movement.x;
                 self.position.z += movement.z;
             } else {
-                if self.can_occupy(self.position.x + movement.x, self.position.z, feet_y, step_height) {
+                if self.can_occupy(
+                    self.position.x + movement.x,
+                    self.position.z,
+                    feet_y,
+                    step_height,
+                ) {
                     self.position.x += movement.x;
                 }
-                if self.can_occupy(self.position.x, self.position.z + movement.z, feet_y, step_height) {
+                if self.can_occupy(
+                    self.position.x,
+                    self.position.z + movement.z,
+                    feet_y,
+                    step_height,
+                ) {
                     self.position.z += movement.z;
                 }
             }
@@ -226,7 +241,8 @@ impl Game {
             // the feet a fraction below the support each frame, which would push
             // a one-block step's top past the step limit and make the climb fail.
             let floor =
-                self.terrain.walk_support(self.position.x, self.position.z, feet_y, step_height)
+                self.terrain
+                    .walk_support(self.position.x, self.position.z, feet_y, step_height)
                     + EYE_HEIGHT;
             if self.position.y <= floor {
                 self.position.y = floor;
@@ -366,7 +382,11 @@ impl Game {
                     }
                     // Moving positive crosses the plane at the cur-side edge;
                     // moving negative crosses at the prev-side edge.
-                    let boundary = if delta > 0 { cur_c as f32 } else { cur_c as f32 + 1.0 };
+                    let boundary = if delta > 0 {
+                        cur_c as f32
+                    } else {
+                        cur_c as f32 + 1.0
+                    };
                     let crossing = (boundary - origin_c) / dir_c;
                     if crossing > latest {
                         latest = crossing;
@@ -380,10 +400,7 @@ impl Game {
                 }
 
                 if self.is_block_solid(cur.0, cur.1, cur.2) {
-                    return Some((
-                        Vec3::new(cur.0 as f32, cur.1 as f32, cur.2 as f32),
-                        normal,
-                    ));
+                    return Some((Vec3::new(cur.0 as f32, cur.1 as f32, cur.2 as f32), normal));
                 }
             }
 
@@ -455,19 +472,19 @@ mod tests {
     #[test]
     fn block_storage_integration() {
         let mut game = Game::with_seed(42);
-        
+
         // Place a block at world coordinates using voxels
         use crate::terrain::material::Material;
         game.terrain.set_voxel(10, 5, 10, Material::Stone as u8);
-        
+
         // Should be retrievable
         assert!(game.terrain.is_solid(10, 5, 10));
-        
+
         // Raycast should detect it if looking at it
         game.position = Vec3::new(10.5, 6.0, 12.0);
         game.yaw = 0.0;
         game.pitch = -45.0;
-        
+
         let hit = game.raycast(10.0);
         // Should hit something (terrain or the placed block)
         assert!(hit.is_some());
@@ -498,12 +515,19 @@ mod tests {
         let mut game = Game::with_seed(42);
         game.terrain.chunk_voxels(0, 0);
         let floor = voxels::WORLD_FLOOR;
-        assert_eq!(game.terrain.voxel_at(0, floor, 0), crate::terrain::material::Material::Bedrock as u8);
+        assert_eq!(
+            game.terrain.voxel_at(0, floor, 0),
+            crate::terrain::material::Material::Bedrock as u8
+        );
         // Mirror main.rs: only place when can_place_at allows it.
         if game.can_place_at(0, floor, 0) {
-            game.terrain.set_voxel(0, floor, 0, crate::terrain::material::Material::Stone as u8);
+            game.terrain
+                .set_voxel(0, floor, 0, crate::terrain::material::Material::Stone as u8);
         }
-        assert_eq!(game.terrain.voxel_at(0, floor, 0), crate::terrain::material::Material::Bedrock as u8);
+        assert_eq!(
+            game.terrain.voxel_at(0, floor, 0),
+            crate::terrain::material::Material::Bedrock as u8
+        );
     }
 
     #[test]
@@ -622,7 +646,11 @@ mod tests {
         assert_single_axis(normal);
         let target = hit + normal;
         assert_ne!(target, hit, "placement must never target the hit block");
-        assert_eq!(game.terrain.voxel_at(target.x as i32, target.y as i32, target.z as i32), voxels::AIR);
+        assert_eq!(
+            game.terrain
+                .voxel_at(target.x as i32, target.y as i32, target.z as i32),
+            voxels::AIR
+        );
     }
 
     #[test]
@@ -659,7 +687,10 @@ mod tests {
             block_pos,
             "placement must never target the hit cell"
         );
-        assert!(game.can_place_at(bx, by, bz), "the adjacent air cell is placeable");
+        assert!(
+            game.can_place_at(bx, by, bz),
+            "the adjacent air cell is placeable"
+        );
         game.terrain.set_voxel(bx, by, bz, Material::Stone as u8);
 
         // The adjacent cell now holds the block; the hit cell and the cell
@@ -800,7 +831,7 @@ mod tests {
     fn a_two_block_wall_blocks() {
         let mut game = cleared_game();
         solid_layer(&mut game, 10); // floor
-        // A 2-block-tall wall across the path at z=30.
+                                    // A 2-block-tall wall across the path at z=30.
         let voxels = game.terrain.chunk_voxels(0, 0);
         for x in 0..CHUNK_SIZE {
             voxels.set(x, 11, 30, Material::Stone as u8);
@@ -900,7 +931,7 @@ mod tests {
     fn water_does_not_block_movement() {
         let mut game = cleared_game();
         solid_layer(&mut game, 10); // floor
-        // Fill the space above the floor with water (a liquid, never solid).
+                                    // Fill the space above the floor with water (a liquid, never solid).
         let voxels = game.terrain.chunk_voxels(0, 0);
         for x in 0..CHUNK_SIZE {
             for z in 0..CHUNK_SIZE {
@@ -1226,7 +1257,11 @@ mod tests {
         }
         // The player bobs around the surface (waterline y=1, eyes ~2.7). They
         // must not sink toward the bed (-30) or fly away: bounded bobbing.
-        assert!(max_y - min_y < 5.0, "bobbing unstable; range {}", max_y - min_y);
+        assert!(
+            max_y - min_y < 5.0,
+            "bobbing unstable; range {}",
+            max_y - min_y
+        );
         assert!(min_y > -5.0, "player sank too deep; min_y={}", min_y);
         assert!(max_y < 10.0, "player flew too high; max_y={}", max_y);
     }
@@ -1248,7 +1283,10 @@ mod tests {
         }
         game.walking = true;
         game.position = Vec3::new(32.5, 20.0 + EYE_HEIGHT, 32.5); // feet at 20, in air
-        assert!(!game.camera_in_water(), "player starts above the water in air");
+        assert!(
+            !game.camera_in_water(),
+            "player starts above the water in air"
+        );
 
         // Fall until the camera enters the water.
         let mut entered = false;
@@ -1259,7 +1297,10 @@ mod tests {
                 break;
             }
         }
-        assert!(entered, "a player falling into a flooded column should enter the water");
+        assert!(
+            entered,
+            "a player falling into a flooded column should enter the water"
+        );
 
         // In-water physics is engaged: the vertical velocity is held within the
         // swim clamps (water gravity + sink/swim limits), not land free-fall.
@@ -1384,8 +1425,10 @@ mod tests {
             game.position.x
         );
         assert!(game.grounded, "player should be grounded in the pocket");
-        let pocket_floor =
-            game.terrain.column_surface(715, 634).expect("pocket has a floor") as f32;
+        let pocket_floor = game
+            .terrain
+            .column_surface(715, 634)
+            .expect("pocket has a floor") as f32;
         assert!(
             (game.position.y - EYE_HEIGHT - pocket_floor).abs() < 0.3,
             "player should stand on the pocket floor (top {pocket_floor}); got feet={}",
@@ -1498,8 +1541,12 @@ mod tests {
         for frame in 0..2000 {
             let feet_prev = game.position.y - EYE_HEIGHT;
             game.update(SIM_DT);
-            let support =
-                game.terrain.walk_support(game.position.x, game.position.z, feet_prev, MAX_STEP_HEIGHT);
+            let support = game.terrain.walk_support(
+                game.position.x,
+                game.position.z,
+                feet_prev,
+                MAX_STEP_HEIGHT,
+            );
             assert!(
                 game.position.y + 0.001 >= support + EYE_HEIGHT,
                 "frame {frame}: feet fell through the support at ({:.1}, {:.1}); y={} support={}",
@@ -1624,7 +1671,9 @@ mod tests {
                 // dig (surface - 1); a lost dig would still report the
                 // full surface.
                 let probe_feet = surface as f32 - 0.6;
-                let support = game.terrain.walk_support(0.5, 0.5, probe_feet, MAX_STEP_HEIGHT);
+                let support = game
+                    .terrain
+                    .walk_support(0.5, 0.5, probe_feet, MAX_STEP_HEIGHT);
                 if support <= (surface - 1) as f32 + 1e-3 {
                     reflected_frame = Some(frame);
                     break;
@@ -1684,7 +1733,11 @@ mod tests {
             let (pcx, pcz) = (px.div_euclid(CHUNK_SIZE), pz.div_euclid(CHUNK_SIZE));
             let resident = (-2..=2)
                 .flat_map(|dx| (-2..=2).map(move |dz| (pcx + dx, pcz + dz)))
-                .filter(|coordinate| game.terrain.get_voxels(coordinate.0, coordinate.1).is_some())
+                .filter(|coordinate| {
+                    game.terrain
+                        .get_voxels(coordinate.0, coordinate.1)
+                        .is_some()
+                })
                 .count() as u32;
             inserts = inserts.max(resident);
             // Pace to 60 fps wall time. Spin (not sleep): sleep overshoots
@@ -1699,8 +1752,14 @@ mod tests {
             "paced shift-flight: {frames} frames in {:.1} ms wall, {crossings} crossings, {inserts} resident chunks, max update frame {max_frame:.2} ms",
             wall_started.elapsed().as_secs_f64() * 1000.0
         );
-        assert!(crossings >= 3, "need ≥3 boundary crossings; got {crossings}");
-        assert!(inserts >= 3, "the worker should be producing chunks; got {inserts}");
+        assert!(
+            crossings >= 3,
+            "need ≥3 boundary crossings; got {crossings}"
+        );
+        assert!(
+            inserts >= 3,
+            "the worker should be producing chunks; got {inserts}"
+        );
         assert!(
             max_frame <= 10.0,
             "max update frame {max_frame:.2} ms exceeds the 10 ms budget"

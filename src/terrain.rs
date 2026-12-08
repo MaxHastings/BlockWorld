@@ -19,20 +19,20 @@ pub const SEA_LEVEL: i32 = 0;
 pub const STEP_EPSILON: f32 = 1e-3;
 #[path = "terrain/blocks.rs"]
 pub mod blocks;
+#[path = "terrain/light.rs"]
+pub mod light;
 #[path = "terrain/map.rs"]
 pub mod map;
 #[path = "terrain/material.rs"]
 pub mod material;
 #[path = "terrain/mesh.rs"]
 pub mod mesh;
-#[path = "terrain/voxels.rs"]
-pub mod voxels;
-#[path = "terrain/voxel_mesh.rs"]
-pub mod voxel_mesh;
 #[path = "terrain/trees.rs"]
 pub mod trees;
-#[path = "terrain/light.rs"]
-pub mod light;
+#[path = "terrain/voxel_mesh.rs"]
+pub mod voxel_mesh;
+#[path = "terrain/voxels.rs"]
+pub mod voxels;
 
 #[derive(Clone)]
 pub struct Terrain {
@@ -156,7 +156,9 @@ impl Terrain {
     /// Including height keeps a tall wall from inheriting one column color;
     /// the warp itself is a pure function of (x, z), so column loops hoist it.
     pub fn andesite_warp(&self, x: i32, z: i32) -> f64 {
-        self.noise.get([x as f64 / 88.0 + 211.0, z as f64 / 88.0 + 389.0]) * 7.0
+        self.noise
+            .get([x as f64 / 88.0 + 211.0, z as f64 / 88.0 + 389.0])
+            * 7.0
     }
 
     pub fn andesite_at_warp(&self, x: i32, y: i32, z: i32, warp: f64) -> bool {
@@ -169,7 +171,8 @@ impl Terrain {
 
     /// Raw cavern noise; caves carve where it exceeds the threshold.
     pub fn cave_cavern_noise(&self, x: i32, y: i32, z: i32) -> f64 {
-        self.cave_noise.get([x as f64 / 42.0, y as f64 / 30.0, z as f64 / 42.0])
+        self.cave_noise
+            .get([x as f64 / 42.0, y as f64 / 30.0, z as f64 / 42.0])
     }
 
     /// Raw tunnel noise; caves carve near its zero band.
@@ -404,7 +407,12 @@ impl Terrain {
     }
 
     /// Collect all edits within `radius` chunks of (chunk_x, chunk_z).
-    pub fn edits_near(&self, chunk_x: i32, chunk_z: i32, radius: i32) -> Vec<((i32, i32, i32), u8)> {
+    pub fn edits_near(
+        &self,
+        chunk_x: i32,
+        chunk_z: i32,
+        radius: i32,
+    ) -> Vec<((i32, i32, i32), u8)> {
         self.edits
             .iter()
             .filter(|entry| {
@@ -519,7 +527,10 @@ mod tests {
             }
         }
         let ocean_fraction = frac(ocean, ocean_total);
-        println!("OCEAN {ocean} ({:.1}%) of columns below sea level", ocean_fraction * 100.0);
+        println!(
+            "OCEAN {ocean} ({:.1}%) of columns below sea level",
+            ocean_fraction * 100.0
+        );
         assert!(
             (0.215..=0.315).contains(&ocean_fraction),
             "ocean fraction {ocean_fraction:.3} outside 26.5% ±5%"
@@ -740,8 +751,14 @@ mod tests {
         let voxels = terrain.get_voxels(cx, cz).unwrap();
         let (lxs, lzs) = (lx.rem_euclid(CHUNK_SIZE), lz.rem_euclid(CHUNK_SIZE));
         let height = terrain.height_at(lx, lz);
-        assert_eq!(voxels.get(lxs, SEA_LEVEL, lzs), material::Material::Water as u8);
-        assert_eq!(voxels.get(lxs, height + 1, lzs), material::Material::Water as u8);
+        assert_eq!(
+            voxels.get(lxs, SEA_LEVEL, lzs),
+            material::Material::Water as u8
+        );
+        assert_eq!(
+            voxels.get(lxs, height + 1, lzs),
+            material::Material::Water as u8
+        );
     }
 
     /// Ocean floors are sandy (consolidation Step 2.1 / finding a): no GrassTop
@@ -765,8 +782,9 @@ mod tests {
                         let wx = origin_x + x;
                         let wz = origin_z + z;
                         let column = map::column_at(&terrain, wx, wz);
-                        let height =
-                            column.height.clamp(voxels::WORLD_FLOOR, voxels::WORLD_CEIL - 1);
+                        let height = column
+                            .height
+                            .clamp(voxels::WORLD_FLOOR, voxels::WORLD_CEIL - 1);
                         let rock = matches!(column.ground, map::Ground::Rock { .. });
                         let top = SEA_LEVEL.min(height);
                         for y in voxels::WORLD_FLOOR..=top {
@@ -794,7 +812,10 @@ mod tests {
                 }
             }
         }
-        assert!(submerged_checked > 0, "test region should contain submerged columns");
+        assert!(
+            submerged_checked > 0,
+            "test region should contain submerged columns"
+        );
         println!(
             "ocean-floor check: {submerged_checked} submerged columns sandy; no GrassTop/Snow <= sea level"
         );
@@ -878,7 +899,11 @@ mod tests {
         }
         voxels.set(10, 10, 10, material::Material::Torch as u8);
         let light = terrain.light_probe(11, 10, 10);
-        assert!(light & 0xF > 0, "a torch should light nearby cells, got {}", light & 0xF);
+        assert!(
+            light & 0xF > 0,
+            "a torch should light nearby cells, got {}",
+            light & 0xF
+        );
     }
 
     /// No trees below sea level or in beach bands (consolidation Step 2.2 /
@@ -909,8 +934,9 @@ mod tests {
                     for z in 0..CHUNK_SIZE {
                         let wx = origin_x + x;
                         let wz = origin_z + z;
-                        let height =
-                            terrain.height_at(wx, wz).clamp(voxels::WORLD_FLOOR, voxels::WORLD_CEIL - 1);
+                        let height = terrain
+                            .height_at(wx, wz)
+                            .clamp(voxels::WORLD_FLOOR, voxels::WORLD_CEIL - 1);
                         let below = SEA_LEVEL.min(height);
                         for y in voxels::WORLD_FLOOR..=below {
                             assert!(
@@ -931,7 +957,10 @@ mod tests {
                 }
             }
         }
-        assert!(excluded_columns > 0, "test region should contain submerged/beach columns");
+        assert!(
+            excluded_columns > 0,
+            "test region should contain submerged/beach columns"
+        );
         println!("no-tree check: {excluded_columns} submerged/beach columns tree-free");
     }
 
@@ -952,7 +981,11 @@ mod tests {
         terrain.chunk_voxels(cx, cz);
         let voxels = terrain.get_voxels(cx, cz).unwrap();
         assert_ne!(
-            voxels.get(hx.rem_euclid(CHUNK_SIZE), SEA_LEVEL, hz.rem_euclid(CHUNK_SIZE)),
+            voxels.get(
+                hx.rem_euclid(CHUNK_SIZE),
+                SEA_LEVEL,
+                hz.rem_euclid(CHUNK_SIZE)
+            ),
             material::Material::Water as u8
         );
     }
@@ -1088,7 +1121,10 @@ mod tests {
                 }
             }
         }
-        assert!(coal > 0, "seed 42 should generate coal in the shallow bands");
+        assert!(
+            coal > 0,
+            "seed 42 should generate coal in the shallow bands"
+        );
     }
 
     #[test]
@@ -1096,7 +1132,12 @@ mod tests {
         let mut terrain = Terrain::with_seed(42);
         terrain.chunk_voxels(0, 0);
         let surface = terrain.column_surface(0, 0).expect("terrain has ground");
-        terrain.set_voxel(0, surface, 0, crate::terrain::material::Material::Water as u8);
+        terrain.set_voxel(
+            0,
+            surface,
+            0,
+            crate::terrain::material::Material::Water as u8,
+        );
         assert!(!terrain.is_solid(0, surface, 0));
         assert!(terrain.is_solid(0, surface - 1, 0));
     }
@@ -1152,9 +1193,18 @@ mod tests {
         terrain.retain_voxels_near(0, 0, 3);
 
         assert!(terrain.get_voxels(0, 0).is_some(), "center chunk retained");
-        assert!(terrain.get_voxels(3, 0).is_some(), "boundary chunk retained");
-        assert!(terrain.get_voxels(4, 0).is_none(), "chunk past radius evicted");
-        assert!(terrain.get_voxels(10, 10).is_none(), "distant chunk evicted");
+        assert!(
+            terrain.get_voxels(3, 0).is_some(),
+            "boundary chunk retained"
+        );
+        assert!(
+            terrain.get_voxels(4, 0).is_none(),
+            "chunk past radius evicted"
+        );
+        assert!(
+            terrain.get_voxels(10, 10).is_none(),
+            "distant chunk evicted"
+        );
     }
 
     #[test]
@@ -1162,7 +1212,9 @@ mod tests {
         let mut terrain = Terrain::with_seed(42);
         // World (640,640) is chunk (10,10), local (0,0).
         terrain.chunk_voxels(10, 10);
-        let surface = terrain.column_surface(640, 640).expect("terrain has ground");
+        let surface = terrain
+            .column_surface(640, 640)
+            .expect("terrain has ground");
         let dig_y = surface - 1;
         terrain.set_voxel(640, dig_y, 640, voxels::AIR);
         assert!(!terrain.is_solid(640, dig_y, 640));

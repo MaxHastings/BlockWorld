@@ -12,12 +12,12 @@ use std::time::{Duration, Instant};
 use game::Game;
 use render::Renderer;
 use viewpoint::Viewpoint;
-use world::World;
 use winit::dpi::LogicalSize;
 use winit::event::{DeviceEvent, ElementState, Event, MouseButton, WindowEvent};
 use winit::event_loop::{ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Fullscreen, Window};
+use world::World;
 
 fn main() {
     if let Err(error) = run() {
@@ -200,7 +200,7 @@ fn run() -> Result<(), String> {
                                             let bz = block_pos.z as i32;
 
                                             // Remove the voxel, except the unbreakable bedrock floor.
-                                            use crate::terrain::voxels::{AIR, is_bedrock};
+                                            use crate::terrain::voxels::{is_bedrock, AIR};
                                             let current = game.terrain.voxel_at(bx, by, bz);
                                             if !is_bedrock(current) {
                                                 game.terrain.set_voxel(bx, by, bz, AIR);
@@ -210,7 +210,11 @@ fn run() -> Result<(), String> {
                                                 let light =
                                                     game.terrain.light_probe(bx, by, bz) as u32;
                                                 renderer.spawn_break_particles(
-                                                    bx, by, bz, current as u32, light,
+                                                    bx,
+                                                    by,
+                                                    bz,
+                                                    current as u32,
+                                                    light,
                                                 );
 
                                                 mark_edited_chunks(&mut renderer, bx, bz);
@@ -227,7 +231,12 @@ fn run() -> Result<(), String> {
                                             // Skip bedrock targets and the player's own column
                                             // so placement cannot overwrite the floor or entomb.
                                             if game.can_place_at(bx, by, bz) {
-                                                game.terrain.set_voxel(bx, by, bz, game.selected_material as u8);
+                                                game.terrain.set_voxel(
+                                                    bx,
+                                                    by,
+                                                    bz,
+                                                    game.selected_material as u8,
+                                                );
 
                                                 mark_edited_chunks(&mut renderer, bx, bz);
                                             }
@@ -242,11 +251,11 @@ fn run() -> Result<(), String> {
                             let dt = now.duration_since(last_frame).as_secs_f32();
                             last_frame = now;
                             game.update(dt);
-                            
+
                             // Update block highlight based on raycast
                             let hit = game.raycast(5.0);
                             game.highlight.update(hit);
-                            
+
                             renderer.update_chunks(&game.terrain, game.position.x, game.position.z);
                             match renderer.draw(&game) {
                                 Ok(()) => {}

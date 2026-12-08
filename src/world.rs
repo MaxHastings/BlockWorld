@@ -25,7 +25,10 @@ impl World {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
             fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
         let mut contents = String::from(HEADER);
@@ -107,11 +110,22 @@ impl World {
                     );
                 }
                 Some("edit") => {
-                    let x = fields.next().and_then(|v| v.parse().ok()).ok_or("bad edit x")?;
-                    let y = fields.next().and_then(|v| v.parse().ok()).ok_or("bad edit y")?;
-                    let z = fields.next().and_then(|v| v.parse().ok()).ok_or("bad edit z")?;
-                    let material =
-                        fields.next().and_then(|v| v.parse().ok()).ok_or("bad material")?;
+                    let x = fields
+                        .next()
+                        .and_then(|v| v.parse().ok())
+                        .ok_or("bad edit x")?;
+                    let y = fields
+                        .next()
+                        .and_then(|v| v.parse().ok())
+                        .ok_or("bad edit y")?;
+                    let z = fields
+                        .next()
+                        .and_then(|v| v.parse().ok())
+                        .ok_or("bad edit z")?;
+                    let material = fields
+                        .next()
+                        .and_then(|v| v.parse().ok())
+                        .ok_or("bad material")?;
                     // Only real material ids (0..Material::ALL.len()) and AIR are
                     // valid; anything else would silently fall back to Stone.
                     let known_material =
@@ -220,7 +234,10 @@ mod tests {
 
         let backed = World::load(&backup).unwrap().expect("backup exists");
         assert_eq!(backed.seed, 42);
-        assert_eq!(backed.edits.get(&(10, 5, 10)), Some(&(Material::Stone as u8)));
+        assert_eq!(
+            backed.edits.get(&(10, 5, 10)),
+            Some(&(Material::Stone as u8))
+        );
         assert_ne!(game.terrain.seed(), 42);
         assert!(game.terrain.edit_log().is_empty());
         cleanup(&path, &backup);
@@ -243,7 +260,10 @@ mod tests {
         assert!(game.terrain.edit_log().is_empty());
         let backed = World::load(&backup).unwrap().expect("backup exists");
         assert_eq!(backed.seed, 42);
-        assert_eq!(backed.edits.get(&(10, 5, 10)), Some(&(Material::Stone as u8)));
+        assert_eq!(
+            backed.edits.get(&(10, 5, 10)),
+            Some(&(Material::Stone as u8))
+        );
         cleanup(&path, &backup);
     }
 
@@ -263,7 +283,10 @@ mod tests {
             game.terrain.edit_log().get(&(10, 5, 10)),
             Some(&(Material::Stone as u8))
         );
-        assert!(!backup.exists(), "same-seed viewpoint must not write a backup");
+        assert!(
+            !backup.exists(),
+            "same-seed viewpoint must not write a backup"
+        );
         cleanup(&path, &backup);
     }
 
@@ -274,9 +297,19 @@ mod tests {
         let (path, backup) = scenario_paths("save-rotates");
         let mut edits = HashMap::new();
         edits.insert((10, 5, 10), Material::Stone as u8);
-        World { seed: 42, edits: edits.clone() }.save(&path).unwrap();
+        World {
+            seed: 42,
+            edits: edits.clone(),
+        }
+        .save(&path)
+        .unwrap();
 
-        World { seed: 77, edits: HashMap::new() }.save_with_backup(&path).unwrap();
+        World {
+            seed: 77,
+            edits: HashMap::new(),
+        }
+        .save_with_backup(&path)
+        .unwrap();
 
         let backed = World::load(&backup).unwrap().expect("backup exists");
         assert_eq!(backed.seed, 42);
@@ -290,7 +323,10 @@ mod tests {
     #[test]
     fn save_with_backup_same_seed_writes_no_backup() {
         let (path, backup) = scenario_paths("save-same-seed");
-        let world = World { seed: 42, edits: HashMap::new() };
+        let world = World {
+            seed: 42,
+            edits: HashMap::new(),
+        };
         world.save(&path).unwrap();
 
         world.save_with_backup(&path).unwrap();
@@ -303,7 +339,10 @@ mod tests {
     #[test]
     fn missing_or_corrupt_world_produces_no_backup() {
         let (path, backup) = scenario_paths("save-corrupt");
-        let world = World { seed: 77, edits: HashMap::new() };
+        let world = World {
+            seed: 77,
+            edits: HashMap::new(),
+        };
 
         // Missing file: nothing to back up, save proceeds.
         world.save_with_backup(&path).unwrap();
@@ -326,7 +365,12 @@ mod tests {
         let (path, backup) = scenario_paths("startup-rotate");
         let mut edits = HashMap::new();
         edits.insert((10, 5, 10), Material::Stone as u8);
-        World { seed: 42, edits: edits.clone() }.save(&path).unwrap();
+        World {
+            seed: 42,
+            edits: edits.clone(),
+        }
+        .save(&path)
+        .unwrap();
 
         assert!(World::rotate_aside(&path, 77).unwrap());
 
@@ -344,13 +388,27 @@ mod tests {
         let (path, backup) = scenario_paths("rotate-same-seed");
         let mut rich = HashMap::new();
         rich.insert((10, 5, 10), Material::Stone as u8);
-        World { seed: 42, edits: rich }.save(&backup).unwrap();
-        World { seed: 42, edits: HashMap::new() }.save(&path).unwrap();
+        World {
+            seed: 42,
+            edits: rich,
+        }
+        .save(&backup)
+        .unwrap();
+        World {
+            seed: 42,
+            edits: HashMap::new(),
+        }
+        .save(&path)
+        .unwrap();
 
         assert!(!World::rotate_aside(&path, 77).unwrap());
 
         let backed = World::load(&backup).unwrap().expect("backup exists");
-        assert_eq!(backed.edits.len(), 1, "richer same-seed backup must survive");
+        assert_eq!(
+            backed.edits.len(),
+            1,
+            "richer same-seed backup must survive"
+        );
         cleanup(&path, &backup);
     }
 }

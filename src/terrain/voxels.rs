@@ -45,7 +45,12 @@ impl ChunkVoxels {
     /// Get the material at world Y (local x,z).
     #[inline]
     pub fn get(&self, x: i32, y: i32, z: i32) -> u8 {
-        if x < 0 || x >= CHUNK_SIZE || y < WORLD_FLOOR || y >= WORLD_CEIL || z < 0 || z >= CHUNK_SIZE
+        if x < 0
+            || x >= CHUNK_SIZE
+            || y < WORLD_FLOOR
+            || y >= WORLD_CEIL
+            || z < 0
+            || z >= CHUNK_SIZE
         {
             return AIR;
         }
@@ -56,7 +61,12 @@ impl ChunkVoxels {
     /// Set the material at world Y (local x,z).
     #[inline]
     pub fn set(&mut self, x: i32, y: i32, z: i32, material: u8) {
-        if x < 0 || x >= CHUNK_SIZE || y < WORLD_FLOOR || y >= WORLD_CEIL || z < 0 || z >= CHUNK_SIZE
+        if x < 0
+            || x >= CHUNK_SIZE
+            || y < WORLD_FLOOR
+            || y >= WORLD_CEIL
+            || z < 0
+            || z >= CHUNK_SIZE
         {
             return;
         }
@@ -86,7 +96,8 @@ impl ChunkVoxels {
                 self.torches.push((x, y, z));
             }
         } else if !self.torches.is_empty() {
-            self.torches.retain(|&(tx, ty, tz)| (tx, ty, tz) != (x, y, z));
+            self.torches
+                .retain(|&(tx, ty, tz)| (tx, ty, tz) != (x, y, z));
         }
     }
 
@@ -209,7 +220,11 @@ fn surface_rule(column: &Column, height: i32) -> SurfaceRule {
             Ground::Rock { .. } => Material::Stone,
         }
     };
-    let soil = if sandy { Material::Sand } else { Material::Dirt };
+    let soil = if sandy {
+        Material::Sand
+    } else {
+        Material::Dirt
+    };
     SurfaceRule { surface, soil }
 }
 
@@ -258,10 +273,7 @@ fn fill_column(
 
 /// Fill every air cell at or below sea level so low terrain becomes ocean and
 /// lakes. Runs after tree stamping so trunks and canopies survive submersion.
-fn fill_water(
-    voxels: &mut ChunkVoxels,
-    heights: &[i32; (CHUNK_SIZE * CHUNK_SIZE) as usize],
-) {
+fn fill_water(voxels: &mut ChunkVoxels, heights: &[i32; (CHUNK_SIZE * CHUNK_SIZE) as usize]) {
     for x in 0..CHUNK_SIZE {
         for z in 0..CHUNK_SIZE {
             let height = heights[(x * CHUNK_SIZE + z) as usize];
@@ -406,12 +418,21 @@ const ORE_TABLE: [(u8, i32, i32, u32, u32, u32, u32); 5] = [
     (Material::IronOre as u8, -128, SEA_LEVEL, 5, 5, 2, 3),
     (Material::GoldOre as u8, -128, SEA_LEVEL - 24, 2, 4, 2, 2),
     (Material::LapisOre as u8, -128, SEA_LEVEL - 48, 1, 4, 1, 3),
-    (Material::DiamondOre as u8, -128, SEA_LEVEL - 112, 1, 4, 1, 2),
+    (
+        Material::DiamondOre as u8,
+        -128,
+        SEA_LEVEL - 112,
+        1,
+        4,
+        1,
+        2,
+    ),
 ];
 
 fn ore_mix(base: u32, ore: u32, blob: u32) -> u32 {
-    let mut z =
-        base.wrapping_mul(0x9E3779B1) ^ ore.wrapping_mul(0x85EBCA6B) ^ blob.wrapping_mul(0xC2B2AE35);
+    let mut z = base.wrapping_mul(0x9E3779B1)
+        ^ ore.wrapping_mul(0x85EBCA6B)
+        ^ blob.wrapping_mul(0xC2B2AE35);
     z ^= z >> 15;
     z = z.wrapping_mul(0x2545F491);
     z ^= z >> 13;
@@ -421,8 +442,10 @@ fn ore_mix(base: u32, ore: u32, blob: u32) -> u32 {
 /// Depth-banded ore veins: deterministic hash-driven blobs replacing stone.
 fn place_ores(voxels: &mut ChunkVoxels, terrain: &Terrain, chunk_x: i32, chunk_z: i32) {
     let base = terrain.detail_hash(chunk_x, chunk_z);
-    for (ore_index, &(material, band_lo, band_hi, blob_base, blob_span, radius_base, radius_span)) in
-        ORE_TABLE.iter().enumerate()
+    for (
+        ore_index,
+        &(material, band_lo, band_hi, blob_base, blob_span, radius_base, radius_span),
+    ) in ORE_TABLE.iter().enumerate()
     {
         let blob_count = blob_base + ore_mix(base, ore_index as u32, 999) % blob_span;
         for blob in 0..blob_count {
@@ -505,7 +528,10 @@ mod tests {
             voxels.set(10, 10, 10, Material::Torch as u8);
             voxels.set(10, 10, 10, AIR);
         }
-        assert!(voxels.torches().is_empty(), "the final break removed the entry");
+        assert!(
+            voxels.torches().is_empty(),
+            "the final break removed the entry"
+        );
 
         // Placing twice at the same position records exactly one entry.
         voxels.set(10, 10, 10, Material::Torch as u8);

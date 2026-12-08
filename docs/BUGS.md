@@ -53,9 +53,11 @@ flagged risks and bugs had no ledger and died in prose — the N1/N2 lineage).
 - **BUG-011** — "Design before code" gate is unverifiable from the repo
   (post-mortem F8): phase 3–7 design docs landed in the same commit as their
   implementation. Disposition: **open**.
-- **BUG-012** — `cargo fmt --all -- --check` fails on the tree (diffs at
-  src/terrain/blocks.rs:23, light.rs:66/258/383, mesh.rs:113). Source:
-  POSTMORTEM.md F10. Disposition: **open** (mechanical cleanup in this run).
+- **BUG-012** — `cargo fmt --all -- --check` fails on the tree (post-mortem F10
+  listed blocks.rs:23, light.rs:66/258/383, mesh.rs:113; the actual drift was
+  larger — 17 files). Source: POSTMORTEM.md F10. Disposition: **fixed** —
+  `cargo fmt --all` applied mechanically in the CI-cleanup commit of this run;
+  `cargo fmt --all -- --check` now exits 0.
 - **BUG-013** — `cargo clippy --locked --all-targets -- -D warnings` fails
   (25 errors on the test target; lints across src/ and examples/:
   manual_range_contains, is_multiple_of, too_many_arguments,

@@ -113,6 +113,13 @@ fn quad(
     ao: f32,
 ) {
     for i in [0, 1, 2, 0, 2, 3] {
-        vertices.push(Vertex::new(positions[i], normal, uv[i], material as u32, light, ao));
+        vertices.push(Vertex::new(
+            positions[i],
+            normal,
+            uv[i],
+            material as u32,
+            light,
+            ao,
+        ));
     }
 }

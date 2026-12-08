@@ -6,7 +6,7 @@ use super::light::{compute, WindowLight};
 use super::map::column_at;
 use super::material::{is_opaque_id, BlockClass, Material};
 use super::mesh::{plant_at, plant_quads, ChunkMesh, Vertex};
-use super::voxels::{AIR, ChunkVoxels, WORLD_FLOOR};
+use super::voxels::{ChunkVoxels, AIR, WORLD_FLOOR};
 use super::{Terrain, CHUNK_SIZE, SEA_LEVEL};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -295,12 +295,7 @@ fn build_terrain_faces(terrain: &mut Terrain, chunk_x: i32, chunk_z: i32) -> Chu
 /// top and grassy sides, snow its white top and snowed sides, logs their
 /// bark on the sides and rings on the caps.
 #[inline]
-fn occludes(
-    window: &[[&ChunkVoxels; 3]; 3],
-    origin_x: i32,
-    origin_z: i32,
-    cell: [i32; 3],
-) -> bool {
+fn occludes(window: &[[&ChunkVoxels; 3]; 3], origin_x: i32, origin_z: i32, cell: [i32; 3]) -> bool {
     let rx = cell[0] - origin_x;
     let rz = cell[2] - origin_z;
     let (dx, lx) = if rx < 0 {
@@ -349,11 +344,7 @@ fn face_ao(
             if normal[axis] != 0.0 {
                 continue;
             }
-            let direction = if p[axis] == block[axis] as f32 {
-                -1
-            } else {
-                1
-            };
+            let direction = if p[axis] == block[axis] as f32 { -1 } else { 1 };
             let mut cell = neighbor;
             cell[axis] += direction;
             side_cells[tangent] = cell;
@@ -372,7 +363,8 @@ fn face_ao(
             neighbor[2] + offsets[2],
         ];
         let corner_occluded = occludes(window, origin_x, origin_z, corner_cell);
-        ao[corner] = 3.0 - side1 as u32 as f32 - side2 as u32 as f32 - corner_occluded as u32 as f32;
+        ao[corner] =
+            3.0 - side1 as u32 as f32 - side2 as u32 as f32 - corner_occluded as u32 as f32;
     }
     ao
 }
@@ -410,12 +402,7 @@ fn emit_face(
             let u1 = u0 + 1.0;
             let v_top = -(wy as f32 + 1.0);
             let v_bottom = -(wy as f32);
-            [
-                [u0, v_bottom],
-                [u1, v_bottom],
-                [u1, v_top],
-                [u0, v_top],
-            ]
+            [[u0, v_bottom], [u1, v_bottom], [u1, v_top], [u0, v_top]]
         }
     };
     for corner in [0usize, 1, 2, 0, 2, 3] {
@@ -580,7 +567,10 @@ mod tests {
         assert!(before > 0, "the planted chunk should have plants");
         terrain.set_voxel(wx, top, wz, AIR);
         let after = build_chunk_mesh(&mut terrain, cx, cz).plants.len();
-        assert!(after < before, "digging the grass column should remove its plant");
+        assert!(
+            after < before,
+            "digging the grass column should remove its plant"
+        );
     }
 
     #[test]
@@ -591,7 +581,10 @@ mod tests {
         let before = build_chunk_mesh(&mut terrain, cx, cz).plants.len();
         terrain.set_voxel(wx, top + 1, wz, Material::Stone as u8);
         let after = build_chunk_mesh(&mut terrain, cx, cz).plants.len();
-        assert!(after < before, "placing a block on grass should remove its plant");
+        assert!(
+            after < before,
+            "placing a block on grass should remove its plant"
+        );
     }
 
     #[test]
@@ -612,7 +605,11 @@ mod tests {
         // Chunk (-3, 3) is fully submerged at seed 42 (every column below sea
         // level), so the vegetation gate rejects all of them.
         let mesh = build_chunk_mesh(&mut terrain, -3, 3);
-        assert_eq!(mesh.plants.len(), 0, "ocean-floor chunk should have no plants");
+        assert_eq!(
+            mesh.plants.len(),
+            0,
+            "ocean-floor chunk should have no plants"
+        );
     }
 
     #[test]
@@ -634,7 +631,11 @@ mod tests {
         let (lx, lz) = (dx.rem_euclid(CHUNK_SIZE), dz.rem_euclid(CHUNK_SIZE));
         let top = voxels.top(lx, lz);
         // Desert floors are sand, not grass, so the vegetation gate rejects them.
-        assert_eq!(voxels.get(lx, top, lz), Material::Sand as u8, "desert surface should be sand");
+        assert_eq!(
+            voxels.get(lx, top, lz),
+            Material::Sand as u8,
+            "desert surface should be sand"
+        );
     }
 
     #[test]
@@ -671,10 +672,7 @@ mod tests {
         // Only block (11,10,10) remains: 6 faces again.
         assert_eq!(after.terrain.len(), 36);
         // The exposed face points west (-X) toward where the broken block was.
-        assert!(after
-            .terrain
-            .iter()
-            .any(|v| v.normal == [-1.0, 0.0, 0.0]));
+        assert!(after.terrain.iter().any(|v| v.normal == [-1.0, 0.0, 0.0]));
     }
 
     #[test]
@@ -682,16 +680,11 @@ mod tests {
         let mut terrain = cleared_chunk();
         set(&mut terrain, 10, 10, 10, Material::Stone as u8);
         let mesh = build_terrain_faces(&mut terrain, 0, 0);
-        let side_vertices: Vec<&Vertex> = mesh
-            .terrain
-            .iter()
-            .filter(|v| v.normal[1] == 0.0)
-            .collect();
+        let side_vertices: Vec<&Vertex> =
+            mesh.terrain.iter().filter(|v| v.normal[1] == 0.0).collect();
         assert!(!side_vertices.is_empty());
-        let distinct_u: std::collections::HashSet<u32> = side_vertices
-            .iter()
-            .map(|v| v.uv[0].to_bits())
-            .collect();
+        let distinct_u: std::collections::HashSet<u32> =
+            side_vertices.iter().map(|v| v.uv[0].to_bits()).collect();
         assert!(distinct_u.len() > 1, "side UVs should tile in world space");
         // No side face should be the flat corner sample.
         assert!(side_vertices.iter().all(|v| v.uv != [0.0, 0.0]));
@@ -831,10 +824,7 @@ mod tests {
         );
         assert!(total_terrain_verts > 0, "terrain should produce geometry");
         // Real terrain at this scale should mesh well under a second per chunk.
-        assert!(
-            elapsed < 9000.0,
-            "9 chunks took {elapsed:.1} ms, too slow"
-        );
+        assert!(elapsed < 9000.0, "9 chunks took {elapsed:.1} ms, too slow");
     }
 
     /// AO distribution probe (consolidation Step 8.2 / finding (g)): histograms

@@ -17,8 +17,8 @@ mod sky;
 use crate::game::{BlockHighlight, Game};
 use crate::terrain::material::{BlockClass, Material, ShadowPolicy, WIND_AMPLITUDE};
 use crate::terrain::mesh::Vertex;
-use crate::terrain::Terrain;
 use crate::terrain::voxel_mesh::side_material;
+use crate::terrain::Terrain;
 use chunks::{vertex_layout, ChunkCache};
 use scene::{SceneFrame, Uniforms};
 use shadows::{CASCADE_COUNT, SHADOW_MAP_SIZE};
@@ -934,7 +934,8 @@ impl Renderer {
                 pass.draw(0..highlight.len() as u32, 0..1);
             }
             let held = held_vertices(side_material(game.selected_material as u8) as u32, aspect);
-            self.queue.write_buffer(&self.held_buffer, 0, bytemuck::cast_slice(&held));
+            self.queue
+                .write_buffer(&self.held_buffer, 0, bytemuck::cast_slice(&held));
             pass.set_pipeline(&self.held_pipeline);
             pass.set_vertex_buffer(0, self.held_buffer.slice(..));
             pass.draw(0..held.len() as u32, 0..1);
@@ -1026,9 +1027,7 @@ fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGrou
 fn held_vertices(icon_material: u32, aspect: f32) -> Vec<Vertex> {
     // Isometric cube in square coordinates mapped into the lower-right NDC.
     const SCALE: f32 = 0.1636;
-    let project = |sx: f32, sy: f32| {
-        [sx * SCALE / aspect + 0.8, (sy + 0.6) * SCALE - 0.8, 0.0]
-    };
+    let project = |sx: f32, sy: f32| [sx * SCALE / aspect + 0.8, (sy + 0.6) * SCALE - 0.8, 0.0];
     let t = project(0.0, 0.5);
     let r = project(0.5, 0.0);
     let b = project(0.0, -0.5);
@@ -1038,17 +1037,22 @@ fn held_vertices(icon_material: u32, aspect: f32) -> Vec<Vertex> {
     let br = project(0.5, -1.7);
     let mut vertices = Vec::with_capacity(18);
     push_face(&mut vertices, [t, r, b, l], [0.0, 1.0, 0.0], icon_material);
-    push_face(&mut vertices, [l, b, bd, bl], [-1.0, 0.0, 0.0], icon_material);
-    push_face(&mut vertices, [b, r, br, bd], [0.0, 0.0, 1.0], icon_material);
+    push_face(
+        &mut vertices,
+        [l, b, bd, bl],
+        [-1.0, 0.0, 0.0],
+        icon_material,
+    );
+    push_face(
+        &mut vertices,
+        [b, r, br, bd],
+        [0.0, 0.0, 1.0],
+        icon_material,
+    );
     vertices
 }
 
-fn push_face(
-    vertices: &mut Vec<Vertex>,
-    corners: [[f32; 3]; 4],
-    normal: [f32; 3],
-    material: u32,
-) {
+fn push_face(vertices: &mut Vec<Vertex>, corners: [[f32; 3]; 4], normal: [f32; 3], material: u32) {
     let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
     for i in [0usize, 1, 2, 0, 2, 3] {
         vertices.push(Vertex::new(corners[i], normal, uv[i], material, 0, 3.0));
@@ -1066,7 +1070,11 @@ fn highlight_vertices(highlight: &BlockHighlight) -> Vec<Vertex> {
     const INFLATE: f32 = 0.005;
     let p = highlight.position;
     let min = [p.x - INFLATE, p.y - INFLATE, p.z - INFLATE];
-    let max = [p.x + 1.0 + INFLATE, p.y + 1.0 + INFLATE, p.z + 1.0 + INFLATE];
+    let max = [
+        p.x + 1.0 + INFLATE,
+        p.y + 1.0 + INFLATE,
+        p.z + 1.0 + INFLATE,
+    ];
     // Cube corners, indexed bottom ring (y = min) then top ring (y = max).
     let corners = [
         [min[0], min[1], min[2]],
@@ -1151,7 +1159,10 @@ mod highlight_tests {
     fn inactive_highlight_is_skipped() {
         let highlight = BlockHighlight::new();
         let vertices = highlight_vertices(&highlight);
-        assert!(vertices.is_empty(), "inactive highlight must produce no draw vertices");
+        assert!(
+            vertices.is_empty(),
+            "inactive highlight must produce no draw vertices"
+        );
     }
 }
 

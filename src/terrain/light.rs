@@ -66,7 +66,10 @@ impl<'a> WindowLight<'a> {
 
     fn locate(&self, wx: i32, wz: i32) -> Option<(usize, i32, i32)> {
         let (cx, cz) = (wx.div_euclid(CHUNK_SIZE), wz.div_euclid(CHUNK_SIZE));
-        let ci = self.coords.iter().position(|&coordinate| coordinate == (cx, cz))?;
+        let ci = self
+            .coords
+            .iter()
+            .position(|&coordinate| coordinate == (cx, cz))?;
         Some((ci, wx.rem_euclid(CHUNK_SIZE), wz.rem_euclid(CHUNK_SIZE)))
     }
 }
@@ -258,7 +261,12 @@ mod tests {
     use crate::terrain::CHUNK_SIZE;
 
     fn empty_window() -> [ChunkVoxels; 4] {
-        [ChunkVoxels::new(), ChunkVoxels::new(), ChunkVoxels::new(), ChunkVoxels::new()]
+        [
+            ChunkVoxels::new(),
+            ChunkVoxels::new(),
+            ChunkVoxels::new(),
+            ChunkVoxels::new(),
+        ]
     }
 
     #[test]

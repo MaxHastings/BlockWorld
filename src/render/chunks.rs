@@ -104,7 +104,9 @@ impl ChunkCache {
 
     /// Translucent water buffers, drawn after opaque terrain.
     pub(super) fn water_meshes(&self) -> impl Iterator<Item = &Mesh> {
-        self.chunks.values().filter_map(|chunk| chunk.water.as_ref())
+        self.chunks
+            .values()
+            .filter_map(|chunk| chunk.water.as_ref())
     }
 
     /// Mark a chunk as dirty (needs rebuild).
@@ -138,16 +140,18 @@ impl ChunkCache {
         // One request at a time avoids a queue of chunks for positions left behind.
         if !self.worker_busy {
             // First, check for dirty chunks that need rebuilding
-            let dirty_coordinate = self.dirty_chunks.iter()
+            let dirty_coordinate = self
+                .dirty_chunks
+                .iter()
                 .find(|&&coord| within_radius(coord, center, VIEW_RADIUS + 1))
                 .copied();
-            
+
             let coordinate = dirty_coordinate.or_else(|| {
                 nearest_missing(center, VIEW_RADIUS, |coordinate| {
                     self.chunks.contains_key(&coordinate)
                 })
             });
-            
+
             if let Some(coordinate) = coordinate {
                 self.dirty_chunks.remove(&coordinate);
                 let request = BuildRequest {
@@ -166,9 +170,9 @@ impl ChunkCache {
         let started = Instant::now();
         let build_ms = result.build_ms;
         let coordinate = result.coordinate;
-        let bytes = (result.mesh.terrain.len() + result.mesh.plants.len()
-            + result.mesh.water.len())
-            * std::mem::size_of::<Vertex>();
+        let bytes =
+            (result.mesh.terrain.len() + result.mesh.plants.len() + result.mesh.water.len())
+                * std::mem::size_of::<Vertex>();
         let surface = Mesh::upload(device, &result.mesh.terrain, f32::INFINITY);
         let plants = (!result.mesh.plants.is_empty())
             .then(|| Mesh::upload(device, &result.mesh.plants, 160.0));
@@ -212,8 +216,7 @@ fn result_is_current(result: &BuildResult, generation: u64, center: (i32, i32)) 
 }
 
 pub fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 6] =
-        wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Uint32, 4 => Uint32, 5 => Float32];
+    const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Uint32, 4 => Uint32, 5 => Float32];
     wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
         step_mode: wgpu::VertexStepMode::Vertex,

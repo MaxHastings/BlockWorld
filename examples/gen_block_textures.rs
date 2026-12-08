@@ -6,7 +6,8 @@ use image::{Rgba, RgbaImage};
 const SIZE: u32 = 16;
 
 fn hash(x: u32, y: u32, seed: u32) -> u32 {
-    let mut z = x.wrapping_mul(374761393) ^ y.wrapping_mul(668265263) ^ seed.wrapping_mul(2246822519);
+    let mut z =
+        x.wrapping_mul(374761393) ^ y.wrapping_mul(668265263) ^ seed.wrapping_mul(2246822519);
     z = (z ^ (z >> 13)).wrapping_mul(1274126177);
     z ^ (z >> 16)
 }
@@ -61,7 +62,11 @@ fn log_top(base: [u8; 3], ring: [u8; 3], seed: u32) -> RgbaImage {
             let dx = x as f32 - center;
             let dy = y as f32 - center;
             let distance = (dx * dx + dy * dy).sqrt();
-            let color = if (distance / 2.0) as u32 % 2 == 0 { base } else { ring };
+            let color = if (distance / 2.0) as u32 % 2 == 0 {
+                base
+            } else {
+                ring
+            };
             let [r, g, b] = shade(color, jitter(x, y, seed, 2));
             image.put_pixel(x, y, Rgba([r, g, b, 255]));
         }
@@ -121,7 +126,11 @@ fn torch(seed: u32) -> RgbaImage {
             } else if (6..=9).contains(&x) && (4..=8).contains(&y) {
                 let d = (x as i32 - 7).abs() + (y as i32 - 6).abs();
                 if d <= 3 {
-                    color = if d <= 1 { [255, 240, 150] } else { [255, 150, 40] };
+                    color = if d <= 1 {
+                        [255, 240, 150]
+                    } else {
+                        [255, 150, 40]
+                    };
                     alpha = 255;
                 }
             }
@@ -156,7 +165,10 @@ fn main() {
         ("log_oak_top", log_top([171, 137, 81], [122, 97, 56], 55)),
         ("leaves_oak_cutout", leaves([86, 124, 42], 66, 10)),
         ("log_birch", birch_side(77)),
-        ("log_birch_top", log_top([216, 213, 204], [178, 168, 148], 88)),
+        (
+            "log_birch_top",
+            log_top([216, 213, 204], [178, 168, 148], 88),
+        ),
         ("leaves_birch_cutout", leaves([124, 152, 62], 99, 10)),
         ("water", noisy([52, 108, 190], 110, 4)),
         ("torch", torch(121)),
@@ -168,7 +180,9 @@ fn main() {
     ];
     for (name, image) in textures {
         let path = format!("res/blocks/{name}.png");
-        image.save(&path).unwrap_or_else(|error| panic!("{path}: {error}"));
+        image
+            .save(&path)
+            .unwrap_or_else(|error| panic!("{path}: {error}"));
         println!("wrote {path}");
     }
 }

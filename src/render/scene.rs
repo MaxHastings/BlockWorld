@@ -156,7 +156,16 @@ mod tests {
     #[test]
     fn sky_rays_are_independent_of_camera_translation() {
         let forward = Vec3::new(0.3, 0.2, -0.9).normalize();
-        let origin = SceneFrame::new(Vec3::ZERO, forward, 400.0, 10.0, 16.0 / 9.0, &[], 300.0, false);
+        let origin = SceneFrame::new(
+            Vec3::ZERO,
+            forward,
+            400.0,
+            10.0,
+            16.0 / 9.0,
+            &[],
+            300.0,
+            false,
+        );
         let moved = SceneFrame::new(
             Vec3::new(8192.0, 120.0, -4096.0),
             forward,

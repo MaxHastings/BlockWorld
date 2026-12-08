@@ -9,8 +9,8 @@
 mod terrain;
 
 use image::{Rgb, RgbImage};
-use terrain::map::{Biome, Column, Ground, column_at};
-use terrain::{SEA_LEVEL, Terrain};
+use terrain::map::{column_at, Biome, Column, Ground};
+use terrain::{Terrain, SEA_LEVEL};
 
 const OCEAN: [u8; 3] = [44, 92, 152];
 const SAND: [u8; 3] = [222, 206, 150];
@@ -67,7 +67,8 @@ fn surface_color(column: &Column) -> [u8; 3] {
     if column.height < SEA_LEVEL {
         return OCEAN;
     }
-    let beach = !rock && !desert && column.height >= SEA_LEVEL - 3 && column.height <= SEA_LEVEL + 2;
+    let beach =
+        !rock && !desert && column.height >= SEA_LEVEL - 3 && column.height <= SEA_LEVEL + 2;
     if beach {
         return SAND;
     }
