@@ -24,8 +24,10 @@ pub struct ChunkVoxels {
     blocks: Vec<u8>,
     /// Highest non-air Y per column; air cells at or above it read as open sky.
     tops: [i32; (CHUNK_SIZE * CHUNK_SIZE) as usize],
-    /// Local positions of torch voxels; may include stale entries after
-    /// breaking, which light computation skips by re-checking the material.
+    /// Local positions of live torch voxels. `set` dedupes placements and
+    /// removes entries on breaks/replacements (Step 7.1 / N7), so the list
+    /// never grows with replayed edits; light compute still re-checks the
+    /// material as a safety net.
     torches: Vec<(i32, i32, i32)>,
 }
 
@@ -74,8 +76,17 @@ impl ChunkVoxels {
             }
             self.tops[column] = lower.max(WORLD_FLOOR);
         }
+        // Torch bookkeeping (consolidation Step 7.1 / N7): the list holds only
+        // live torch positions. Placing dedupes, so edit replay and repeated
+        // place/break cycles cannot grow it; breaking (or replacing) a torch
+        // removes its entry. The is_empty guard keeps generation — which never
+        // places torches — branch-free beyond the material compare.
         if material == Material::Torch as u8 {
-            self.torches.push((x, y, z));
+            if !self.torches.contains(&(x, y, z)) {
+                self.torches.push((x, y, z));
+            }
+        } else if !self.torches.is_empty() {
+            self.torches.retain(|&(tx, ty, tz)| (tx, ty, tz) != (x, y, z));
         }
     }
 
@@ -85,7 +96,7 @@ impl ChunkVoxels {
         self.tops[(x * CHUNK_SIZE + z) as usize]
     }
 
-    /// Local positions of torch voxels (may include stale entries).
+    /// Local positions of live torch voxels (breaks remove their entries).
     pub fn torches(&self) -> &[(i32, i32, i32)] {
         &self.torches
     }
@@ -483,6 +494,27 @@ mod tests {
         assert_eq!(voxels.get(0, WORLD_CEIL, 0), AIR);
         assert_eq!(voxels.get(0, WORLD_FLOOR - 1, 0), AIR);
         assert_eq!(voxels.get(0, 0, CHUNK_SIZE), AIR);
+    }
+
+    #[test]
+    fn torch_bookkeeping_stays_bounded_across_place_break_cycles() {
+        let mut voxels = ChunkVoxels::new();
+        // 100 place/break cycles at the same position — the pattern edit
+        // replay and impatient players produce (N7): the list must not grow.
+        for _ in 0..100 {
+            voxels.set(10, 10, 10, Material::Torch as u8);
+            voxels.set(10, 10, 10, AIR);
+        }
+        assert!(voxels.torches().is_empty(), "the final break removed the entry");
+
+        // Placing twice at the same position records exactly one entry.
+        voxels.set(10, 10, 10, Material::Torch as u8);
+        voxels.set(10, 10, 10, Material::Torch as u8);
+        assert_eq!(voxels.torches().len(), 1);
+
+        // Replacing a torch with another material removes its entry.
+        voxels.set(10, 10, 10, Material::Stone as u8);
+        assert!(voxels.torches().is_empty());
     }
 
     #[test]
