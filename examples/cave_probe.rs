@@ -1,8 +1,31 @@
 //! Headless cave diagnostic probe (design/spec verification tool).
+//! Adopted as a permanent instrument by docs/design/cave-system.md S0/S1.
 //! Usage:
 //!   cargo run --release --example cave_probe -- SEED CX0 CZ0 CX1 CZ1 \
-//!       [--shaft X0 X1 Z0 Z1 Y0 Y1] [--slice-z Z] [--slice-y Y]
+//!       [--shaft X0 X1 Z0 Z1 Y0 Y1] [--slice-z Z] [--slice-y Y] \
+//!       [--mesh-stats] [--gate-entrances] [--gate-seamless]
 //! Window = chunks (CX0,CZ0)..=(CX1,CZ1) inclusive.
+//!
+//! Default mode is report-only (exit 0) — it prints every metric at every
+//! step, including the §7.2 targets with PASS/FAIL annotations, so tuning
+//! steps never over-claim. The gate flags fail loudly (exit 1) with the
+//! measured numbers, per the S3/S2 acceptance pins:
+//!   --gate-entrances  two-sided entrance band (§3.3/§7.2): density cap
+//!                     <= 1 opening per 64 columns AND floor >= 1 opening in
+//!                     >= 60% of the window's 4x4-chunk region tiles. Fails
+//!                     on BOTH sides: undershoot (sealed again) and overshoot
+//!                     (Swiss-cheese surface).
+//!   --gate-seamless   cave-level (below-crust) air pairs across every
+//!                     internal chunk border are contiguous — the S2
+//!                     seamlessness acceptance side (order-independence is
+//!                     proven by `generation_order_does_not_change_voxels`).
+//!
+//! Cave-cell definitions (S1 dual-definition pin, §7.3 caveat): every metric
+//! is reported under both the crust-bound definition (y <= height - 3, the
+//! pre-S3 meaning) and the surface definition (y <= height, the post-S3
+//! meaning once entrance openings exist), so pre/post baselines stay
+//! comparable. Pre-S3 the two are identical; post-S3 the surface numbers
+//! include entrance shafts.
 
 #[allow(dead_code)]
 #[path = "../src/terrain.rs"]
@@ -13,6 +36,7 @@ use std::time::Instant;
 
 use terrain::map::{column_at, Biome};
 use terrain::material::Material;
+use terrain::voxel_mesh::build_chunk_mesh;
 use terrain::voxels::{ChunkVoxels, WORLD_CEIL, WORLD_FLOOR, WORLD_HEIGHT};
 use terrain::{Terrain, CHUNK_SIZE, SEA_LEVEL};
 
@@ -21,7 +45,24 @@ const S_AIR: u8 = 1;
 const S_WATER: u8 = 2;
 
 const CAVERN_THRESHOLD: f64 = 0.53;
+// Legacy diagnostic threshold: the tunnel band was removed from generation
+// by cave-system S2. The noise fn is kept in src/terrain.rs only so this
+// probe can still attribute cells against the pre-redesign baseline. Not a
+// generation constant.
 const TUNNEL_THRESHOLD: f64 = 0.014;
+
+// Entrance-band constants (docs/design/cave-system.md §3.2/§3.3). The probe
+// measures; the generation constants live in src/terrain/voxels.rs.
+const ENTRANCE_REGION_CHUNKS: i32 = 4;
+const ENTRANCE_CAP_COLUMNS: usize = 64;
+const ENTRANCE_FLOOR_FRACTION: f64 = 0.60;
+
+// §7.2 acceptance targets (report-only annotations; the entrance band is the
+// gated pair via --gate-entrances).
+const TARGET_REACHABILITY_PCT: f64 = 15.0;
+const TARGET_POCKET_FRACTION_PCT: f64 = 5.0;
+const TARGET_SHALLOW8_PCT: f64 = 16.0;
+const DESIGN_POROSITY_BAND: (f64, f64) = (4.0, 8.0);
 
 const NEIGHBORS: [(i32, i32, i32); 6] = [
     (1, 0, 0),
@@ -31,6 +72,32 @@ const NEIGHBORS: [(i32, i32, i32); 6] = [
     (0, 0, 1),
     (0, 0, -1),
 ];
+
+/// Cave-cell definition (§7.3 caveat): Crust = the pre-S3 crust-bound
+/// meaning (y <= height - 3); Surface = the post-S3 meaning (y <= the
+/// column's noise height, entrance openings included).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CaveDef {
+    Crust,
+    Surface,
+}
+
+impl CaveDef {
+    fn name(self) -> &'static str {
+        match self {
+            CaveDef::Crust => "crust-bound (y <= height-3)",
+            CaveDef::Surface => "surface (y <= height)",
+        }
+    }
+
+    /// Highest y that counts as cave air for this definition in column c.
+    fn limit(&self, region: &Region, c: usize) -> i32 {
+        match self {
+            CaveDef::Crust => region.crusts[c],
+            CaveDef::Surface => region.heights[c],
+        }
+    }
+}
 
 struct Region {
     wx0: i32,
@@ -42,6 +109,7 @@ struct Region {
     heights: Vec<i32>,
     crusts: Vec<i32>,
     biomes: Vec<Biome>,
+    tops: Vec<i32>,
     visited: Vec<u8>,
 }
 
@@ -121,10 +189,124 @@ fn cave_cell(region: &Region, wx: i32, wy: i32, wz: i32) -> bool {
     wy >= WORLD_FLOOR && wy <= region.crusts[c] && region.grid[region.idx(wx, wy, wz)] == S_AIR
 }
 
+/// Flood-fill result for one cave-cell definition.
+struct Conn {
+    sizes: Vec<usize>,
+    seeds: Vec<usize>,
+    truncated_count: usize,
+    truncated_cells: usize,
+    pocket_cells: usize,
+    hist: [usize; 6],
+}
+
+/// 6-connected components of cave air under `def`, over the window bounded by
+/// (wx0, wz0)..=(wx_end, wz_end). Components touching the window edge are
+/// reported as truncated (connectivity inside the window is a lower bound).
+fn flood_components(
+    region: &mut Region,
+    def: CaveDef,
+    wx0: i32,
+    wz0: i32,
+    wx_end: i32,
+    wz_end: i32,
+) -> Conn {
+    let (w, d, h) = (region.w, region.d, region.h);
+    region.visited = vec![0; w * d * h];
+    let mut comp_sizes: Vec<usize> = Vec::new();
+    let mut comp_seeds: Vec<usize> = Vec::new();
+    let mut truncated: Vec<bool> = Vec::new();
+    let mut queue: VecDeque<usize> = VecDeque::new();
+    for wx in wx0..=wx_end {
+        for wz in wz0..=wz_end {
+            let c = region.col(wx, wz);
+            let limit = def.limit(region, c);
+            for wy in (WORLD_FLOOR + 1)..=limit {
+                if wy > region.heights[c] {
+                    break;
+                }
+                let id = region.idx(wx, wy, wz);
+                if region.grid[id] != S_AIR || region.visited[id] != 0 {
+                    continue;
+                }
+                let comp = comp_sizes.len();
+                comp_sizes.push(0);
+                comp_seeds.push(id);
+                truncated.push(false);
+                region.visited[id] = 1;
+                queue.clear();
+                queue.push_back(id);
+                let mut size = 0usize;
+                while let Some(cur) = queue.pop_front() {
+                    size += 1;
+                    let (px, py, pz) = region.decode(cur);
+                    if px == wx0 || px == wx_end || pz == wz0 || pz == wz_end {
+                        truncated[comp] = true;
+                    }
+                    for &(dx, dy, dz) in &NEIGHBORS {
+                        let nx = px + dx;
+                        let ny = py + dy;
+                        let nz = pz + dz;
+                        if !region.in_window(nx, nz) {
+                            continue;
+                        }
+                        let nc = region.col(nx, nz);
+                        if ny <= WORLD_FLOOR || ny > def.limit(region, nc) {
+                            continue;
+                        }
+                        let nid = region.idx(nx, ny, nz);
+                        if region.grid[nid] == S_AIR && region.visited[nid] == 0 {
+                            region.visited[nid] = 1;
+                            queue.push_back(nid);
+                        }
+                    }
+                }
+                comp_sizes[comp] = size;
+            }
+        }
+    }
+    let mut hist = [0usize; 6];
+    let mut pocket_cells = 0usize;
+    for &s in &comp_sizes {
+        let bucket = if s == 1 {
+            0
+        } else if s < 10 {
+            1
+        } else if s < 100 {
+            2
+        } else if s < 1_000 {
+            3
+        } else if s < 10_000 {
+            4
+        } else {
+            5
+        };
+        hist[bucket] += s;
+        if s < 100 {
+            pocket_cells += s;
+        }
+    }
+    let truncated_count = truncated.iter().filter(|&&t| t).count();
+    let truncated_cells: usize = comp_sizes
+        .iter()
+        .zip(truncated.iter())
+        .filter(|(_, &t)| t)
+        .map(|(&s, _)| s)
+        .sum();
+    Conn {
+        sizes: comp_sizes,
+        seeds: comp_seeds,
+        truncated_count,
+        truncated_cells,
+        pocket_cells,
+        hist,
+    }
+}
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 6 {
-        eprintln!("usage: cave_probe SEED CX0 CZ0 CX1 CZ1 [--shaft X0 X1 Z0 Z1 Y0 Y1] [--slice-z Z] [--slice-y Y]");
+        eprintln!(
+            "usage: cave_probe SEED CX0 CZ0 CX1 CZ1 [--shaft X0 X1 Z0 Z1 Y0 Y1] [--slice-z Z] [--slice-y Y] [--mesh-stats] [--gate-entrances] [--gate-seamless]"
+        );
         std::process::exit(2);
     }
     let seed: u32 = args[1].parse().unwrap();
@@ -136,6 +318,9 @@ fn main() {
     let mut shaft: Option<(i32, i32, i32, i32, i32, i32)> = None;
     let mut slice_z: Option<i32> = None;
     let mut slice_y: Option<i32> = None;
+    let mut mesh_stats = false;
+    let mut gate_entrances = false;
+    let mut gate_seamless = false;
     let mut i = 6;
     while i < args.len() {
         match args[i].as_str() {
@@ -157,6 +342,18 @@ fn main() {
             "--slice-y" => {
                 slice_y = Some(args[i + 1].parse().unwrap());
                 i += 2;
+            }
+            "--mesh-stats" => {
+                mesh_stats = true;
+                i += 1;
+            }
+            "--gate-entrances" => {
+                gate_entrances = true;
+                i += 1;
+            }
+            "--gate-seamless" => {
+                gate_seamless = true;
+                i += 1;
             }
             other => {
                 eprintln!("unknown arg {other}");
@@ -193,6 +390,7 @@ fn main() {
         heights: vec![0; w * d],
         crusts: vec![0; w * d],
         biomes: vec![Biome::Plains; w * d],
+        tops: vec![0; w * d],
         visited: vec![0; w * d * h],
     };
 
@@ -211,6 +409,7 @@ fn main() {
                 region.heights[c] = height;
                 region.crusts[c] = (height - 3).min(WORLD_CEIL - 1);
                 region.biomes[c] = column.biome;
+                region.tops[c] = voxels.top(lx, lz);
                 for wy in WORLD_FLOOR..WORLD_CEIL {
                     let m = voxels.get(lx, wy, lz);
                     let id = region.idx(wx, wy, wz);
@@ -274,156 +473,232 @@ fn main() {
     let (cm, cs) = mean_sd(cavern_sum, cavern_sq, noise_samples);
     let (tm, ts) = mean_sd(tunnel_sum, tunnel_sq, noise_samples);
     println!(
-        "NOISE cavern: mean {cm:.3} sd {cs:.3} frac>0.53 {:.3}% | tunnel: mean {tm:.3} sd {ts:.3} frac|n|<0.014 {:.3}% (samples {noise_samples}, y {}..60)",
+        "NOISE cavern: mean {cm:.3} sd {cs:.3} frac>0.53 {:.3}% | tunnel(legacy diag): mean {tm:.3} sd {ts:.3} frac|n|<0.014 {:.3}% (samples {noise_samples}, y {}..60)",
         cavern_hits as f64 / noise_samples as f64 * 100.0,
         tunnel_hits as f64 / noise_samples as f64 * 100.0,
         WORLD_FLOOR + 1
     );
 
-    // ---- Cave cell scan ----
-    let mut cave_total = 0usize;
-    let mut underground_total = 0usize;
-    let mut attrib_cavern = 0usize;
-    let mut attrib_tunnel = 0usize;
-    let mut attrib_other = 0usize;
-    let mut depth_buckets = [0usize; 5];
-    let mut cave_above_sea = 0usize;
-    let mut cave_below_sea_dryland = 0usize;
-    let mut cave_below_sea_submerged = 0usize;
-    let mut biome_cave = [0usize; 5];
-    let mut biome_under = [0usize; 5];
-    let mut columns_with_cave = 0usize;
-    let mut columns_shallow_cave = 0usize;
-    let mut columns_cave_within_13 = 0usize;
-
-    for wx in wx0..=wx_end {
-        for wz in wz0..=wz_end {
-            let c = region.col(wx, wz);
-            let height = region.heights[c];
-            let crust = region.crusts[c];
-            let b = biome_index(region.biomes[c]);
-            let mut col_caves = 0usize;
-            let mut col_shallow = false;
-            let mut col_within_13 = false;
-            for wy in (WORLD_FLOOR + 1)..=crust {
-                if wy > height {
-                    break;
-                }
-                underground_total += 1;
-                biome_under[b] += 1;
-                if region.grid[region.idx(wx, wy, wz)] == S_AIR {
-                    cave_total += 1;
-                    biome_cave[b] += 1;
-                    col_caves += 1;
-                    let depth = height - wy;
-                    depth_buckets[depth_bucket(depth)] += 1;
-                    if wy > SEA_LEVEL {
-                        cave_above_sea += 1;
-                    } else if height >= SEA_LEVEL {
-                        cave_below_sea_dryland += 1;
-                    } else {
-                        cave_below_sea_submerged += 1;
-                    }
-                    if depth <= 8 {
-                        col_shallow = true;
-                    }
-                    if depth <= 13 {
-                        col_within_13 = true;
-                    }
-                    let cavern = terrain.cave_cavern_noise(wx, wy, wz);
-                    let tunnel = terrain.cave_tunnel_noise(wx, wy, wz);
-                    if cavern > CAVERN_THRESHOLD {
-                        attrib_cavern += 1;
-                    } else if tunnel.abs() < TUNNEL_THRESHOLD {
-                        attrib_tunnel += 1;
-                    } else {
-                        attrib_other += 1;
-                    }
-                }
-            }
-            if col_caves > 0 {
-                columns_with_cave += 1;
-            }
-            if col_shallow {
-                columns_shallow_cave += 1;
-            }
-            if col_within_13 {
-                columns_cave_within_13 += 1;
-            }
-        }
+    // ---- Cave cell scan (dual definition, S1 pin) ----
+    struct Scan {
+        cave_total: usize,
+        underground_total: usize,
+        attrib_cavern: usize,
+        attrib_tunnel: usize,
+        attrib_other: usize,
+        depth_buckets: [usize; 5],
+        cave_above_sea: usize,
+        cave_below_sea_dryland: usize,
+        cave_below_sea_submerged: usize,
+        biome_cave: [usize; 5],
+        biome_under: [usize; 5],
+        columns_with_cave: usize,
+        columns_shallow_cave: usize,
+        columns_cave_within_13: usize,
     }
 
-    let porosity = cave_total as f64 / underground_total.max(1) as f64 * 100.0;
-    println!(
-        "POROSITY {porosity:.2}% ({cave_total} cave cells / {underground_total} underground cells)"
-    );
-    for b in 0..5 {
-        if biome_under[b] > 0 {
+    let scan = |def: CaveDef, attribute: bool| -> Scan {
+        let mut out = Scan {
+            cave_total: 0,
+            underground_total: 0,
+            attrib_cavern: 0,
+            attrib_tunnel: 0,
+            attrib_other: 0,
+            depth_buckets: [0; 5],
+            cave_above_sea: 0,
+            cave_below_sea_dryland: 0,
+            cave_below_sea_submerged: 0,
+            biome_cave: [0; 5],
+            biome_under: [0; 5],
+            columns_with_cave: 0,
+            columns_shallow_cave: 0,
+            columns_cave_within_13: 0,
+        };
+        for wx in wx0..=wx_end {
+            for wz in wz0..=wz_end {
+                let c = region.col(wx, wz);
+                let height = region.heights[c];
+                let limit = def.limit(&region, c);
+                let b = biome_index(region.biomes[c]);
+                let mut col_caves = 0usize;
+                let mut col_shallow = false;
+                let mut col_within_13 = false;
+                for wy in (WORLD_FLOOR + 1)..=limit {
+                    if wy > height {
+                        break;
+                    }
+                    out.underground_total += 1;
+                    out.biome_under[b] += 1;
+                    if region.grid[region.idx(wx, wy, wz)] == S_AIR {
+                        out.cave_total += 1;
+                        out.biome_cave[b] += 1;
+                        col_caves += 1;
+                        let depth = height - wy;
+                        out.depth_buckets[depth_bucket(depth)] += 1;
+                        if wy > SEA_LEVEL {
+                            out.cave_above_sea += 1;
+                        } else if height >= SEA_LEVEL {
+                            out.cave_below_sea_dryland += 1;
+                        } else {
+                            out.cave_below_sea_submerged += 1;
+                        }
+                        if depth <= 8 {
+                            col_shallow = true;
+                        }
+                        if depth <= 13 {
+                            col_within_13 = true;
+                        }
+                        if attribute {
+                            let cavern = terrain.cave_cavern_noise(wx, wy, wz);
+                            let tunnel = terrain.cave_tunnel_noise(wx, wy, wz);
+                            if cavern > CAVERN_THRESHOLD {
+                                out.attrib_cavern += 1;
+                            } else if tunnel.abs() < TUNNEL_THRESHOLD {
+                                out.attrib_tunnel += 1;
+                            } else {
+                                out.attrib_other += 1;
+                            }
+                        }
+                    }
+                }
+                if col_caves > 0 {
+                    out.columns_with_cave += 1;
+                }
+                if col_shallow {
+                    out.columns_shallow_cave += 1;
+                }
+                if col_within_13 {
+                    out.columns_cave_within_13 += 1;
+                }
+            }
+        }
+        out
+    };
+
+    let total_cols = w * d;
+    let mut cave_totals = [0usize; 2];
+    for (def, attribute) in [(CaveDef::Crust, true), (CaveDef::Surface, false)] {
+        let s = scan(def, attribute);
+        cave_totals[def as usize] = s.cave_total;
+        let porosity = s.cave_total as f64 / s.underground_total.max(1) as f64 * 100.0;
+        println!(
+            "POROSITY [{}] {porosity:.2}% ({} cave cells / {} underground cells){}",
+            def.name(),
+            s.cave_total,
+            s.underground_total,
+            if (DESIGN_POROSITY_BAND.0..=DESIGN_POROSITY_BAND.1).contains(&porosity) {
+                " — inside design band 4-8%"
+            } else {
+                " — OUTSIDE design band 4-8%"
+            }
+        );
+        for b in 0..5 {
+            if s.biome_under[b] > 0 {
+                println!(
+                    "  biome {:<9} porosity {:.2}% ({} cave / {} underground)",
+                    biome_name(b),
+                    s.biome_cave[b] as f64 / s.biome_under[b] as f64 * 100.0,
+                    s.biome_cave[b],
+                    s.biome_under[b]
+                );
+            }
+        }
+        println!(
+            "  depth bands below surface: 3-15 {} | 16-40 {} | 41-80 {} | 81-140 {} | >140 {}",
+            s.depth_buckets[0],
+            s.depth_buckets[1],
+            s.depth_buckets[2],
+            s.depth_buckets[3],
+            s.depth_buckets[4]
+        );
+        println!(
+            "  vs sea level: above {} | below(sea-level+dry cols) {} | below(submerged cols, sealed pockets) {}",
+            s.cave_above_sea, s.cave_below_sea_dryland, s.cave_below_sea_submerged
+        );
+        if attribute {
             println!(
-                "  biome {:<9} porosity {:.2}% ({} cave / {} underground)",
-                biome_name(b),
-                biome_cave[b] as f64 / biome_under[b] as f64 * 100.0,
-                biome_cave[b],
-                biome_under[b]
+                "  attribution: cavern {} ({:.1}%) | tunnel(legacy diag) {} ({:.1}%) | other/carver {} ({:.1}%)",
+                s.attrib_cavern,
+                s.attrib_cavern as f64 / s.cave_total.max(1) as f64 * 100.0,
+                s.attrib_tunnel,
+                s.attrib_tunnel as f64 / s.cave_total.max(1) as f64 * 100.0,
+                s.attrib_other,
+                s.attrib_other as f64 / s.cave_total.max(1) as f64 * 100.0
             );
         }
+        let with_cave_pct = s.columns_with_cave as f64 / total_cols as f64 * 100.0;
+        let shallow8_pct = s.columns_shallow_cave as f64 / total_cols as f64 * 100.0;
+        let within13_pct = s.columns_cave_within_13 as f64 / total_cols as f64 * 100.0;
+        let shallow8_mark = if shallow8_pct >= TARGET_SHALLOW8_PCT {
+            "PASS"
+        } else {
+            "FAIL"
+        };
+        println!(
+            "COLUMNS [{}] with >=1 cave cell: {} ({with_cave_pct:.1}%) | within depth 8: {} ({shallow8_pct:.1}%) — target >= {TARGET_SHALLOW8_PCT}% [{shallow8_mark}, S2 non-regression, report-only] | within depth 13: {} ({within13_pct:.1}%)",
+            def.name(),
+            s.columns_with_cave,
+            s.columns_shallow_cave,
+            s.columns_cave_within_13
+        );
     }
-    println!(
-        "  depth bands below surface: 3-15 {} | 16-40 {} | 41-80 {} | 81-140 {} | >140 {}",
-        depth_buckets[0], depth_buckets[1], depth_buckets[2], depth_buckets[3], depth_buckets[4]
-    );
-    println!(
-        "  vs sea level: above {} | below(sea-level+dry cols) {} | below(submerged cols, sealed pockets) {}",
-        cave_above_sea, cave_below_sea_dryland, cave_below_sea_submerged
-    );
-    println!(
-        "  attribution: cavern {} ({:.1}%) | tunnel {} ({:.1}%) | other/interp {} ({:.1}%)",
-        attrib_cavern,
-        attrib_cavern as f64 / cave_total.max(1) as f64 * 100.0,
-        attrib_tunnel,
-        attrib_tunnel as f64 / cave_total.max(1) as f64 * 100.0,
-        attrib_other,
-        attrib_other as f64 / cave_total.max(1) as f64 * 100.0
-    );
-    let total_cols = w * d;
-    println!(
-        "COLUMNS with >=1 cave cell: {columns_with_cave} ({:.1}%) | within depth 8: {columns_shallow_cave} ({:.1}%) | within depth 13: {columns_cave_within_13} ({:.1}%)",
-        columns_with_cave as f64 / total_cols as f64 * 100.0,
-        columns_shallow_cave as f64 / total_cols as f64 * 100.0,
-        columns_cave_within_13 as f64 / total_cols as f64 * 100.0
-    );
 
-    // ---- Connectivity: 6-connected components of cave air ----
-    region.visited = vec![0; w * d * h];
-    let mut comp_sizes: Vec<usize> = Vec::new();
-    let mut comp_seeds: Vec<usize> = Vec::new();
-    let mut truncated: Vec<bool> = Vec::new();
-    let mut queue: VecDeque<usize> = VecDeque::new();
-    for wx in wx0..=wx_end {
-        for wz in wz0..=wz_end {
-            let c = region.col(wx, wz);
-            let crust = region.crusts[c];
-            for wy in (WORLD_FLOOR + 1)..=crust {
-                if wy > region.heights[c] {
-                    break;
-                }
-                let id = region.idx(wx, wy, wz);
-                if region.grid[id] != S_AIR || region.visited[id] != 0 {
-                    continue;
-                }
-                let comp = comp_sizes.len();
-                comp_sizes.push(0);
-                comp_seeds.push(id);
-                truncated.push(false);
-                region.visited[id] = 1;
-                queue.clear();
-                queue.push_back(id);
-                let mut size = 0usize;
+    // ---- Connectivity: 6-connected components of cave air (dual definition) ----
+    for def in [CaveDef::Crust, CaveDef::Surface] {
+        let conn = flood_components(&mut region, def, wx0, wz0, wx_end, wz_end);
+        let mut sizes = conn.sizes.clone();
+        sizes.sort_unstable();
+        sizes.reverse();
+        let largest = sizes.first().copied().unwrap_or(0);
+        let cave_total = cave_totals[def as usize];
+        let largest_pct = largest as f64 / cave_total.max(1) as f64 * 100.0;
+        let pocket_pct = conn.pocket_cells as f64 / cave_total.max(1) as f64 * 100.0;
+        println!("CONNECTIVITY [{}]:", def.name());
+        println!(
+            "  components: {} | largest: {} ({largest_pct:.1}% of cave cells) | truncated-at-window-edge: {} comps ({} cells)",
+            conn.sizes.len(),
+            largest,
+            conn.truncated_count,
+            conn.truncated_cells
+        );
+        println!(
+            "  top-10 component sizes: {:?}",
+            &sizes[..sizes.len().min(10)]
+        );
+        println!(
+            "  size histogram (cells): singleton {} | 2-9 {} | 10-99 {} | 100-999 {} | 1k-10k {} | >=10k {}",
+            conn.hist[0], conn.hist[1], conn.hist[2], conn.hist[3], conn.hist[4], conn.hist[5]
+        );
+        let pocket_mark = if pocket_pct <= TARGET_POCKET_FRACTION_PCT {
+            "PASS"
+        } else {
+            "FAIL"
+        };
+        println!(
+            "  pocket fraction (components < 100 cells): {} cells ({pocket_pct:.2}%) — target <= {TARGET_POCKET_FRACTION_PCT}% [{pocket_mark}, S2 tuning, report-only]",
+            conn.pocket_cells
+        );
+        if def == CaveDef::Crust {
+            // Attribute the largest component's cells (network composition).
+            if let Some((biggest, _)) = conn.sizes.iter().enumerate().max_by_key(|&(_, &s)| s) {
+                let seed = conn.seeds[biggest];
+                region.visited = vec![0; w * d * h];
+                let mut queue: VecDeque<usize> = VecDeque::new();
+                queue.push_back(seed);
+                region.visited[seed] = 1;
+                let mut c_cav = 0usize;
+                let mut c_tun = 0usize;
+                let mut c_oth = 0usize;
                 while let Some(cur) = queue.pop_front() {
-                    size += 1;
                     let (px, py, pz) = region.decode(cur);
-                    if px == wx0 || px == wx_end || pz == wz0 || pz == wz_end {
-                        truncated[comp] = true;
+                    let cavern = terrain.cave_cavern_noise(px, py, pz);
+                    let tunnel = terrain.cave_tunnel_noise(px, py, pz);
+                    if cavern > CAVERN_THRESHOLD {
+                        c_cav += 1;
+                    } else if tunnel.abs() < TUNNEL_THRESHOLD {
+                        c_tun += 1;
+                    } else {
+                        c_oth += 1;
                     }
                     for &(dx, dy, dz) in &NEIGHBORS {
                         let nx = px + dx;
@@ -433,7 +708,7 @@ fn main() {
                             continue;
                         }
                         let nc = region.col(nx, nz);
-                        if ny <= WORLD_FLOOR || ny > region.crusts[nc] || ny > region.heights[nc] {
+                        if ny <= WORLD_FLOOR || ny > region.crusts[nc] {
                             continue;
                         }
                         let nid = region.idx(nx, ny, nz);
@@ -443,110 +718,24 @@ fn main() {
                         }
                     }
                 }
-                comp_sizes[comp] = size;
+                let big_total = conn.sizes[biggest];
+                println!(
+                    "  largest component composition: cavern {} ({:.1}%) | tunnel(legacy diag) {} ({:.1}%) | other {} ({:.1}%)",
+                    c_cav,
+                    c_cav as f64 / big_total as f64 * 100.0,
+                    c_tun,
+                    c_tun as f64 / big_total as f64 * 100.0,
+                    c_oth,
+                    c_oth as f64 / big_total as f64 * 100.0
+                );
             }
         }
     }
 
-    let mut sizes = comp_sizes.clone();
-    sizes.sort_unstable();
-    sizes.reverse();
-    let mut hist = [0usize; 6];
-    for &s in &comp_sizes {
-        let bucket = if s == 1 {
-            0
-        } else if s < 10 {
-            1
-        } else if s < 100 {
-            2
-        } else if s < 1_000 {
-            3
-        } else if s < 10_000 {
-            4
-        } else {
-            5
-        };
-        hist[bucket] += s;
-    }
-    let largest = sizes.first().copied().unwrap_or(0);
-    let truncated_count = truncated.iter().filter(|&&t| t).count();
-    let truncated_cells: usize = comp_sizes
-        .iter()
-        .zip(truncated.iter())
-        .filter(|(_, &t)| t)
-        .map(|(&s, _)| s)
-        .sum();
-    println!("CONNECTIVITY (6-connected cave air):");
-    println!(
-        "  components: {} | largest: {} ({:.1}% of cave cells) | truncated-at-window-edge: {} comps ({} cells)",
-        comp_sizes.len(),
-        largest,
-        largest as f64 / cave_total.max(1) as f64 * 100.0,
-        truncated_count,
-        truncated_cells
-    );
-    println!(
-        "  top-10 component sizes: {:?}",
-        &sizes[..sizes.len().min(10)]
-    );
-    // Attribute the largest component's cells (network composition).
-    if let Some((biggest, _)) = comp_sizes.iter().enumerate().max_by_key(|&(_, &s)| s) {
-        let seed = comp_seeds[biggest];
-        region.visited = vec![0; w * d * h];
-        queue.clear();
-        queue.push_back(seed);
-        region.visited[seed] = 1;
-        let mut c_cav = 0usize;
-        let mut c_tun = 0usize;
-        let mut c_oth = 0usize;
-        while let Some(cur) = queue.pop_front() {
-            let (px, py, pz) = region.decode(cur);
-            let cavern = terrain.cave_cavern_noise(px, py, pz);
-            let tunnel = terrain.cave_tunnel_noise(px, py, pz);
-            if cavern > CAVERN_THRESHOLD {
-                c_cav += 1;
-            } else if tunnel.abs() < TUNNEL_THRESHOLD {
-                c_tun += 1;
-            } else {
-                c_oth += 1;
-            }
-            for &(dx, dy, dz) in &NEIGHBORS {
-                let nx = px + dx;
-                let ny = py + dy;
-                let nz = pz + dz;
-                if !region.in_window(nx, nz) {
-                    continue;
-                }
-                let nc = region.col(nx, nz);
-                if ny <= WORLD_FLOOR || ny > region.crusts[nc] || ny > region.heights[nc] {
-                    continue;
-                }
-                let nid = region.idx(nx, ny, nz);
-                if region.grid[nid] == S_AIR && region.visited[nid] == 0 {
-                    region.visited[nid] = 1;
-                    queue.push_back(nid);
-                }
-            }
-        }
-        let big_total = comp_sizes[biggest];
-        println!(
-            "  largest component composition: cavern {} ({:.1}%) | tunnel {} ({:.1}%) | other {} ({:.1}%)",
-            c_cav,
-            c_cav as f64 / big_total as f64 * 100.0,
-            c_tun,
-            c_tun as f64 / big_total as f64 * 100.0,
-            c_oth,
-            c_oth as f64 / big_total as f64 * 100.0
-        );
-    }
-    println!(
-        "  size histogram (cells): singleton {} | 2-9 {} | 10-99 {} | 100-999 {} | 1k-10k {} | >=10k {}",
-        hist[0], hist[1], hist[2], hist[3], hist[4], hist[5]
-    );
-
-    // ---- Surface reachability: BFS from sky through all air ----
+    // ---- Surface reachability: BFS from sky through all air (one flood,
+    //      counted per cave-cell definition) ----
     region.visited = vec![0; w * d * h];
-    queue.clear();
+    let mut queue: VecDeque<usize> = VecDeque::new();
     for wx in wx0..=wx_end {
         for wz in wz0..=wz_end {
             let top = top_of(&chunks, &terrain, wx, wz);
@@ -575,91 +764,253 @@ fn main() {
             }
         }
     }
-    let mut sky_reached_caves = 0usize;
-    let mut entrance_cells = 0usize;
-    for wx in wx0..=wx_end {
-        for wz in wz0..=wz_end {
-            let c = region.col(wx, wz);
-            let crust = region.crusts[c];
-            for wy in (WORLD_FLOOR + 1)..=crust {
-                if wy > region.heights[c] {
-                    break;
-                }
-                let id = region.idx(wx, wy, wz);
-                if region.grid[id] != S_AIR {
-                    continue;
-                }
-                if region.visited[id] == 1 {
-                    sky_reached_caves += 1;
-                }
-                for &(dx, dy, dz) in &NEIGHBORS {
-                    let nx = wx + dx;
-                    let ny = wy + dy;
-                    let nz = wz + dz;
-                    if !region.in_bounds(nx, ny, nz) {
+    for def in [CaveDef::Crust, CaveDef::Surface] {
+        let mut sky_reached_caves = 0usize;
+        let mut entrance_cells = 0usize;
+        for wx in wx0..=wx_end {
+            for wz in wz0..=wz_end {
+                let c = region.col(wx, wz);
+                let limit = def.limit(&region, c);
+                for wy in (WORLD_FLOOR + 1)..=limit {
+                    if wy > region.heights[c] {
+                        break;
+                    }
+                    let id = region.idx(wx, wy, wz);
+                    if region.grid[id] != S_AIR {
                         continue;
                     }
-                    let ntop = top_of(&chunks, &terrain, nx, nz);
-                    if ny > ntop && region.grid[region.idx(nx, ny, nz)] == S_AIR {
-                        entrance_cells += 1;
-                        break;
+                    if region.visited[id] == 1 {
+                        sky_reached_caves += 1;
+                    }
+                    for &(dx, dy, dz) in &NEIGHBORS {
+                        let nx = wx + dx;
+                        let ny = wy + dy;
+                        let nz = wz + dz;
+                        if !region.in_bounds(nx, ny, nz) {
+                            continue;
+                        }
+                        let ntop = top_of(&chunks, &terrain, nx, nz);
+                        if ny > ntop && region.grid[region.idx(nx, ny, nz)] == S_AIR {
+                            entrance_cells += 1;
+                            break;
+                        }
                     }
                 }
             }
         }
+        let reach_pct = sky_reached_caves as f64 / cave_totals[def as usize].max(1) as f64 * 100.0;
+        let reach_mark = if reach_pct >= TARGET_REACHABILITY_PCT {
+            "PASS"
+        } else {
+            "FAIL"
+        };
+        println!("SURFACE INTEGRATION [{}]:", def.name());
+        println!(
+            "  cave cells reachable from open sky: {sky_reached_caves} ({reach_pct:.2}%) — target >= {TARGET_REACHABILITY_PCT}% [{reach_mark}, S3 gate, report-only here]",
+        );
+        println!("  cave cells directly touching sky: {entrance_cells}");
     }
-    println!("SURFACE INTEGRATION:");
-    println!(
-        "  cave cells reachable from open sky: {sky_reached_caves} ({:.2}%) | cave cells directly touching sky: {entrance_cells}",
-        sky_reached_caves as f64 / cave_total.max(1) as f64 * 100.0
-    );
 
-    // ---- Chunk-boundary continuity ----
-    let mut x_borders_connected = 0usize;
-    let mut z_borders_connected = 0usize;
-    let mut x_pairs = 0usize;
-    let mut z_pairs = 0usize;
+    // ---- Chunk-boundary continuity (cave-level pairs separated from sky
+    //      pairs — the S2 seamlessness evidence; the order-independence half
+    //      is `generation_order_does_not_change_voxels`) ----
+    struct BorderAgg {
+        air_pairs: usize,
+        cave_crust_pairs: usize,
+        cave_surface_pairs: usize,
+        sky_pairs: usize,
+        borders_connected_surface: usize,
+    }
+    let mut x_agg = BorderAgg {
+        air_pairs: 0,
+        cave_crust_pairs: 0,
+        cave_surface_pairs: 0,
+        sky_pairs: 0,
+        borders_connected_surface: 0,
+    };
+    let mut z_agg = BorderAgg {
+        air_pairs: 0,
+        cave_crust_pairs: 0,
+        cave_surface_pairs: 0,
+        sky_pairs: 0,
+        borders_connected_surface: 0,
+    };
+    let mut worst_surface = usize::MAX;
+    let mut worst_where = String::new();
     for cx in (cx0 + 1)..=cx1 {
         let bx = cx * CHUNK_SIZE;
-        let mut connected = false;
+        let mut pairs = 0usize;
         for wz in wz0..=wz_end {
+            let cl = region.col(bx - 1, wz);
+            let cr = region.col(bx, wz);
             for wy in (WORLD_FLOOR + 1)..WORLD_CEIL {
                 if region.grid[region.idx(bx - 1, wy, wz)] == S_AIR
                     && region.grid[region.idx(bx, wy, wz)] == S_AIR
                 {
-                    x_pairs += 1;
-                    connected = true;
+                    x_agg.air_pairs += 1;
+                    if wy <= region.crusts[cl] && wy <= region.crusts[cr] {
+                        x_agg.cave_crust_pairs += 1;
+                    }
+                    if wy <= region.heights[cl] && wy <= region.heights[cr] {
+                        x_agg.cave_surface_pairs += 1;
+                        pairs += 1;
+                    }
+                    let top_pair = region.tops[cl].max(region.tops[cr]);
+                    if wy > top_pair {
+                        x_agg.sky_pairs += 1;
+                    }
                 }
             }
         }
-        if connected {
-            x_borders_connected += 1;
+        if pairs > 0 {
+            x_agg.borders_connected_surface += 1;
+        }
+        if pairs < worst_surface {
+            worst_surface = pairs;
+            worst_where = format!(
+                "x-border between chunks ({}, {}) and ({}, {})",
+                cx - 1,
+                cz0,
+                cx,
+                cz0
+            );
         }
     }
     for cz in (cz0 + 1)..=cz1 {
         let bz = cz * CHUNK_SIZE;
-        let mut connected = false;
+        let mut pairs = 0usize;
         for wx in wx0..=wx_end {
+            let cl = region.col(wx, bz - 1);
+            let cr = region.col(wx, bz);
             for wy in (WORLD_FLOOR + 1)..WORLD_CEIL {
                 if region.grid[region.idx(wx, wy, bz - 1)] == S_AIR
                     && region.grid[region.idx(wx, wy, bz)] == S_AIR
                 {
-                    z_pairs += 1;
-                    connected = true;
+                    z_agg.air_pairs += 1;
+                    if wy <= region.crusts[cl] && wy <= region.crusts[cr] {
+                        z_agg.cave_crust_pairs += 1;
+                    }
+                    if wy <= region.heights[cl] && wy <= region.heights[cr] {
+                        z_agg.cave_surface_pairs += 1;
+                        pairs += 1;
+                    }
+                    let top_pair = region.tops[cl].max(region.tops[cr]);
+                    if wy > top_pair {
+                        z_agg.sky_pairs += 1;
+                    }
                 }
             }
         }
-        if connected {
-            z_borders_connected += 1;
+        if pairs > 0 {
+            z_agg.borders_connected_surface += 1;
+        }
+        if pairs < worst_surface {
+            worst_surface = pairs;
+            worst_where = format!(
+                "z-border between chunks ({cx0}, {}) and ({cx0}, {})",
+                cz - 1,
+                cz
+            );
         }
     }
+    let x_borders_total = (cx1 - cx0) as usize;
+    let z_borders_total = (cz1 - cz0) as usize;
+    println!("CHUNK BORDERS (cave-level pairs separated from sky pairs):");
     println!(
-        "CHUNK BORDERS: x-borders connected {}/{} ({x_pairs} air pairs) | z-borders {}/{} ({z_pairs} pairs)",
-        x_borders_connected,
-        (cx1 - cx0) as usize,
-        z_borders_connected,
-        (cz1 - cz0) as usize
+        "  x-borders: {} internal | air pairs {} | cave-level(crust) {} | cave-level(surface) {} | sky {} | surface-connected {}/{}",
+        x_borders_total,
+        x_agg.air_pairs,
+        x_agg.cave_crust_pairs,
+        x_agg.cave_surface_pairs,
+        x_agg.sky_pairs,
+        x_agg.borders_connected_surface,
+        x_borders_total
     );
+    println!(
+        "  z-borders: {} internal | air pairs {} | cave-level(crust) {} | cave-level(surface) {} | sky {} | surface-connected {}/{}",
+        z_borders_total,
+        z_agg.air_pairs,
+        z_agg.cave_crust_pairs,
+        z_agg.cave_surface_pairs,
+        z_agg.sky_pairs,
+        z_agg.borders_connected_surface,
+        z_borders_total
+    );
+
+    // ---- Entrance (breached-column) counts: per 4x4-chunk region tile +
+    //      global density (S1 hardening). A column counts as an entrance when
+    //      its voxel top is below the noise height — the entrance pass clears
+    //      the surface block, so the top drops. Pre-S3 this is 0 everywhere.
+    //      Gate runs behind --gate-entrances (two-sided, loud). ----
+    let tiles_x = ((cx1 - cx0 + 1) + ENTRANCE_REGION_CHUNKS - 1) / ENTRANCE_REGION_CHUNKS;
+    let tiles_z = ((cz1 - cz0 + 1) + ENTRANCE_REGION_CHUNKS - 1) / ENTRANCE_REGION_CHUNKS;
+    let mut tile_counts = vec![0usize; (tiles_x * tiles_z) as usize];
+    let mut entrance_columns = 0usize;
+    for wx in wx0..=wx_end {
+        for wz in wz0..=wz_end {
+            let c = region.col(wx, wz);
+            if region.tops[c] < region.heights[c] {
+                entrance_columns += 1;
+                let tx = ((wx - wx0) / (ENTRANCE_REGION_CHUNKS * CHUNK_SIZE)) as usize;
+                let tz = ((wz - wz0) / (ENTRANCE_REGION_CHUNKS * CHUNK_SIZE)) as usize;
+                tile_counts[tx * tiles_z as usize + tz] += 1;
+            }
+        }
+    }
+    let tiles_total = tile_counts.len();
+    let tiles_with = tile_counts.iter().filter(|&&n| n > 0).count();
+    let density_pct = entrance_columns as f64 / total_cols as f64 * 100.0;
+    let cap_pct = 100.0 / ENTRANCE_CAP_COLUMNS as f64;
+    let floor_fraction = tiles_with as f64 / tiles_total.max(1) as f64;
+    println!("ENTRANCES (breached columns: voxel top < noise height):");
+    println!(
+        "  entrance columns: {entrance_columns} | density {density_pct:.3}% of {total_cols} columns | cap {cap_pct:.3}% (1 per {ENTRANCE_CAP_COLUMNS} columns) [{}]",
+        if density_pct <= cap_pct {
+            "under cap"
+        } else {
+            "OVER CAP"
+        }
+    );
+    println!(
+        "  4x4-chunk region tiles: {tiles_total} sampled (window-aligned; a partial tile counts as one region) | tiles with >=1 entrance: {tiles_with} ({:.1}%) | floor: >= 60% [{}]",
+        floor_fraction * 100.0,
+        if floor_fraction >= ENTRANCE_FLOOR_FRACTION {
+            "meets floor"
+        } else {
+            "BELOW FLOOR"
+        }
+    );
+    let tiles_z_us = tiles_z as usize;
+    for (i, &n) in tile_counts.iter().enumerate() {
+        let tx = (i / tiles_z_us) as i32;
+        let tz = (i % tiles_z_us) as i32;
+        println!(
+            "    tile ({tx},{tz}) at chunks ({}, {}): {n} entrances",
+            cx0 + tx * ENTRANCE_REGION_CHUNKS,
+            cz0 + tz * ENTRANCE_REGION_CHUNKS
+        );
+    }
+
+    let mut gate_failures: Vec<String> = Vec::new();
+    if gate_entrances {
+        if density_pct > cap_pct {
+            gate_failures.push(format!(
+                "entrance density {density_pct:.3}% exceeds the 1-per-{ENTRANCE_CAP_COLUMNS}-columns cap ({cap_pct:.3}%) — Swiss-cheese overshoot"
+            ));
+        }
+        if floor_fraction < ENTRANCE_FLOOR_FRACTION {
+            gate_failures.push(format!(
+                "entrance floor missed: {tiles_with}/{tiles_total} tiles have >=1 entrance ({:.1}%), need >= {:.0}% — sealed undershoot",
+                floor_fraction * 100.0,
+                ENTRANCE_FLOOR_FRACTION * 100.0
+            ));
+        }
+    }
+    if gate_seamless && worst_surface != usize::MAX && worst_surface == 0 {
+        gate_failures.push(format!(
+            "seamlessness: a chunk border has 0 cave-level(surface) air pairs ({worst_where}) — carving stops at the border"
+        ));
+    }
 
     // ---- Shaft analysis ----
     if let Some((sx0, sx1, sz0, sz1, sy0, sy1)) = shaft {
@@ -737,7 +1088,7 @@ fn main() {
         );
     }
 
-    // ---- Strip-mine simulation ----
+    // ---- Strip-mine simulation (crust-bound definition, unchanged) ----
     println!("STRIP-MINE SIM (2x2 horizontal tunnel along x, per depth):");
     for depth in [8i32, 20, 40, 70, 100] {
         let y = SEA_LEVEL - depth;
@@ -834,6 +1185,24 @@ fn main() {
         );
     }
 
+    // ---- Mesh face-count seam (§6.2): vertex counts over the window ----
+    if mesh_stats {
+        let mut terrain_verts = 0usize;
+        let mut plant_verts = 0usize;
+        let mut water_verts = 0usize;
+        for cx in cx0..=cx1 {
+            for cz in cz0..=cz1 {
+                let mesh = build_chunk_mesh(&mut terrain, cx, cz);
+                terrain_verts += mesh.terrain.len();
+                plant_verts += mesh.plants.len();
+                water_verts += mesh.water.len();
+            }
+        }
+        println!(
+            "MESH VERTICES over {chunk_count} chunks (face-count seam, §6.2): terrain {terrain_verts} | plants {plant_verts} | water {water_verts}"
+        );
+    }
+
     // ---- ASCII dumps ----
     if let Some(sz) = slice_z {
         let x_start = shaft.map(|s| s.0 - 40).unwrap_or(wx0).max(wx0);
@@ -883,5 +1252,14 @@ fn main() {
             }
             println!("{line}");
         }
+    }
+
+    // ---- Gate exits (loud failure with measured numbers; report-only by
+    //      default so tuning steps never over-claim) ----
+    if !gate_failures.is_empty() {
+        for failure in &gate_failures {
+            eprintln!("GATE FAIL: {failure}");
+        }
+        std::process::exit(1);
     }
 }

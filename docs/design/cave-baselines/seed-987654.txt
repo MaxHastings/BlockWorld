@@ -1,0 +1,62 @@
+# Pre-redesign baseline — cave-system S1 (before any carver code lands).
+# Command: cargo run --release --example cave_probe -- 987654 5 5 7 7 --mesh-stats
+# Recorded 2026-12-08 at HEAD (S1 hardening of examples/cave_probe.rs).
+=== CAVE PROBE seed 987654 chunks (5,5)-(7,7) ===
+REGION world x 320..511 z 320..511 (192x192 columns, 9 chunks, gen 215 ms = 23.9 ms/chunk)
+NOISE cavern: mean 0.004 sd 0.314 frac>0.53 5.129% | tunnel(legacy diag): mean -0.003 sd 0.301 frac|n|<0.014 3.563% (samples 55296, y -127..60)
+POROSITY [crust-bound (y <= height-3)] 8.63% (403329 cave cells / 4675959 underground cells) — OUTSIDE design band 4-8%
+  biome plains    porosity 8.68% (81373 cave / 937623 underground)
+  biome forest    porosity 6.09% (28864 cave / 473584 underground)
+  biome taiga     porosity 8.87% (93544 cave / 1054535 underground)
+  biome desert    porosity 9.49% (29039 cave / 306094 underground)
+  biome mountains porosity 8.95% (170509 cave / 1904123 underground)
+  depth bands below surface: 3-15 35864 | 16-40 97717 | 41-80 109924 | 81-140 140904 | >140 18920
+  vs sea level: above 37074 | below(sea-level+dry cols) 225421 | below(submerged cols, sealed pockets) 140834
+  attribution: cavern 232255 (57.6%) | tunnel(legacy diag) 115278 (28.6%) | other/carver 55796 (13.8%)
+COLUMNS [crust-bound (y <= height-3)] with >=1 cave cell: 34145 (92.6%) | within depth 8: 5956 (16.2%) — target >= 16% [PASS, S2 non-regression, report-only] | within depth 13: 9683 (26.3%)
+POROSITY [surface (y <= height)] 8.43% (403329 cave cells / 4786551 underground cells) — OUTSIDE design band 4-8%
+  biome plains    porosity 8.48% (81373 cave / 959343 underground)
+  biome forest    porosity 5.95% (28864 cave / 485422 underground)
+  biome taiga     porosity 8.68% (93544 cave / 1077224 underground)
+  biome desert    porosity 9.20% (29039 cave / 315655 underground)
+  biome mountains porosity 8.75% (170509 cave / 1948907 underground)
+  depth bands below surface: 3-15 35864 | 16-40 97717 | 41-80 109924 | 81-140 140904 | >140 18920
+  vs sea level: above 37074 | below(sea-level+dry cols) 225421 | below(submerged cols, sealed pockets) 140834
+COLUMNS [surface (y <= height)] with >=1 cave cell: 34145 (92.6%) | within depth 8: 5956 (16.2%) — target >= 16% [PASS, S2 non-regression, report-only] | within depth 13: 9683 (26.3%)
+CONNECTIVITY [crust-bound (y <= height-3)]:
+  components: 11248 | largest: 236714 (58.7% of cave cells) | truncated-at-window-edge: 654 comps (337452 cells)
+  top-10 component sizes: [236714, 19944, 18480, 17384, 14015, 9025, 7132, 4090, 3399, 2829]
+  size histogram (cells): singleton 1673 | 2-9 32319 | 10-99 26512 | 100-999 2692 | 1k-10k 33596 | >=10k 306537
+  pocket fraction (components < 100 cells): 60504 cells (15.00%) — target <= 5% [FAIL, S2 tuning, report-only]
+  largest component composition: cavern 143329 (60.5%) | tunnel(legacy diag) 71370 (30.2%) | other 22015 (9.3%)
+CONNECTIVITY [surface (y <= height)]:
+  components: 11248 | largest: 236714 (58.7% of cave cells) | truncated-at-window-edge: 654 comps (337452 cells)
+  top-10 component sizes: [236714, 19944, 18480, 17384, 14015, 9025, 7132, 4090, 3399, 2829]
+  size histogram (cells): singleton 1673 | 2-9 32319 | 10-99 26512 | 100-999 2692 | 1k-10k 33596 | >=10k 306537
+  pocket fraction (components < 100 cells): 60504 cells (15.00%) — target <= 5% [FAIL, S2 tuning, report-only]
+SURFACE INTEGRATION [crust-bound (y <= height-3)]:
+  cave cells reachable from open sky: 0 (0.00%) — target >= 15% [FAIL, S3 gate, report-only here]
+  cave cells directly touching sky: 0
+SURFACE INTEGRATION [surface (y <= height)]:
+  cave cells reachable from open sky: 0 (0.00%) — target >= 15% [FAIL, S3 gate, report-only here]
+  cave cells directly touching sky: 0
+CHUNK BORDERS (cave-level pairs separated from sky pairs):
+  x-borders: 2 internal | air pairs 65635 | cave-level(crust) 4928 | cave-level(surface) 4928 | sky 60707 | surface-connected 2/2
+  z-borders: 2 internal | air pairs 67738 | cave-level(crust) 2760 | cave-level(surface) 2760 | sky 64978 | surface-connected 2/2
+ENTRANCES (breached columns: voxel top < noise height):
+  entrance columns: 0 | density 0.000% of 36864 columns | cap 1.562% (1 per 64 columns) [under cap]
+  4x4-chunk region tiles: 1 sampled (window-aligned; a partial tile counts as one region) | tiles with >=1 entrance: 0 (0.0%) | floor: >= 60% [BELOW FLOOR]
+    tile (0,0) at chunks (5, 5): 0 entrances
+STRIP-MINE SIM (2x2 horizontal tunnel along x, per depth):
+  y=-8 (depth 8): lines with >=1 hit 169/191 (88.5%) | intersections 402 | mean run 9.0 | intersections per 1000 tunnel-blocks 11.0
+  y=-20 (depth 20): lines with >=1 hit 191/191 (100.0%) | intersections 576 | mean run 8.3 | intersections per 1000 tunnel-blocks 15.7
+  y=-40 (depth 40): lines with >=1 hit 191/191 (100.0%) | intersections 476 | mean run 9.2 | intersections per 1000 tunnel-blocks 13.0
+  y=-70 (depth 70): lines with >=1 hit 191/191 (100.0%) | intersections 625 | mean run 8.4 | intersections per 1000 tunnel-blocks 17.0
+  y=-100 (depth 100): lines with >=1 hit 191/191 (100.0%) | intersections 583 | mean run 8.2 | intersections per 1000 tunnel-blocks 15.9
+ORES (exposure on cave walls):
+  coal: total 21442 | exposed-to-cave-air 1998 (9.3%) | floating-in-air 0
+  iron: total 6254 | exposed-to-cave-air 448 (7.2%) | floating-in-air 0
+  gold: total 1436 | exposed-to-cave-air 170 (11.8%) | floating-in-air 0
+  lapis: total 1062 | exposed-to-cave-air 86 (8.1%) | floating-in-air 0
+  diamond: total 290 | exposed-to-cave-air 15 (5.2%) | floating-in-air 0
+MESH VERTICES over 9 chunks (face-count seam, §6.2): terrain 4117944 | plants 2004 | water 93216

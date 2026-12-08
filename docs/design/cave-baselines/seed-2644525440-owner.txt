@@ -1,0 +1,104 @@
+# Pre-redesign baseline — cave-system S1 (before any carver code lands).
+# Command: cargo run --release --example cave_probe -- 2644525440 10 8 12 10 --shaft 706 717 633 635 35 48 --slice-z 634 --mesh-stats
+# Recorded 2026-12-08 at HEAD (S1 hardening of examples/cave_probe.rs).
+=== CAVE PROBE seed 2644525440 chunks (10,8)-(12,10) ===
+REGION world x 640..831 z 512..703 (192x192 columns, 9 chunks, gen 202 ms = 22.4 ms/chunk)
+NOISE cavern: mean 0.004 sd 0.312 frac>0.53 4.570% | tunnel(legacy diag): mean -0.030 sd 0.287 frac|n|<0.014 3.892% (samples 55296, y -127..60)
+POROSITY [crust-bound (y <= height-3)] 8.25% (465236 cave cells / 5641226 underground cells) — OUTSIDE design band 4-8%
+  biome plains    porosity 8.71% (89691 cave / 1030117 underground)
+  biome forest    porosity 8.57% (79384 cave / 926267 underground)
+  biome taiga     porosity 6.63% (46403 cave / 699478 underground)
+  biome desert    porosity 6.80% (4306 cave / 63297 underground)
+  biome mountains porosity 8.40% (245452 cave / 2922067 underground)
+  depth bands below surface: 3-15 34298 | 16-40 57535 | 41-80 118668 | 81-140 148104 | >140 106631
+  vs sea level: above 80338 | below(sea-level+dry cols) 325762 | below(submerged cols, sealed pockets) 59136
+  attribution: cavern 240044 (51.6%) | tunnel(legacy diag) 153881 (33.1%) | other/carver 71311 (15.3%)
+COLUMNS [crust-bound (y <= height-3)] with >=1 cave cell: 35664 (96.7%) | within depth 8: 6242 (16.9%) — target >= 16% [PASS, S2 non-regression, report-only] | within depth 13: 8610 (23.4%)
+POROSITY [surface (y <= height)] 8.09% (465236 cave cells / 5751818 underground cells) — OUTSIDE design band 4-8%
+  biome plains    porosity 8.54% (89691 cave / 1050562 underground)
+  biome forest    porosity 8.38% (79384 cave / 947327 underground)
+  biome taiga     porosity 6.51% (46403 cave / 713116 underground)
+  biome desert    porosity 6.67% (4306 cave / 64536 underground)
+  biome mountains porosity 8.25% (245452 cave / 2976277 underground)
+  depth bands below surface: 3-15 34298 | 16-40 57535 | 41-80 118668 | 81-140 148104 | >140 106631
+  vs sea level: above 80338 | below(sea-level+dry cols) 325762 | below(submerged cols, sealed pockets) 59136
+COLUMNS [surface (y <= height)] with >=1 cave cell: 35664 (96.7%) | within depth 8: 6242 (16.9%) — target >= 16% [PASS, S2 non-regression, report-only] | within depth 13: 8610 (23.4%)
+CONNECTIVITY [crust-bound (y <= height-3)]:
+  components: 14881 | largest: 233938 (50.3% of cave cells) | truncated-at-window-edge: 699 comps (366268 cells)
+  top-10 component sizes: [233938, 28162, 21561, 16082, 15008, 10949, 8524, 8435, 6595, 5938]
+  size histogram (cells): singleton 2282 | 2-9 42317 | 10-99 40406 | 100-999 4584 | 1k-10k 49947 | >=10k 325700
+  pocket fraction (components < 100 cells): 85005 cells (18.27%) — target <= 5% [FAIL, S2 tuning, report-only]
+  largest component composition: cavern 129094 (55.2%) | tunnel(legacy diag) 82657 (35.3%) | other 22187 (9.5%)
+CONNECTIVITY [surface (y <= height)]:
+  components: 14881 | largest: 233938 (50.3% of cave cells) | truncated-at-window-edge: 699 comps (366268 cells)
+  top-10 component sizes: [233938, 28162, 21561, 16082, 15008, 10949, 8524, 8435, 6595, 5938]
+  size histogram (cells): singleton 2282 | 2-9 42317 | 10-99 40406 | 100-999 4584 | 1k-10k 49947 | >=10k 325700
+  pocket fraction (components < 100 cells): 85005 cells (18.27%) — target <= 5% [FAIL, S2 tuning, report-only]
+SURFACE INTEGRATION [crust-bound (y <= height-3)]:
+  cave cells reachable from open sky: 0 (0.00%) — target >= 15% [FAIL, S3 gate, report-only here]
+  cave cells directly touching sky: 0
+SURFACE INTEGRATION [surface (y <= height)]:
+  cave cells reachable from open sky: 0 (0.00%) — target >= 15% [FAIL, S3 gate, report-only here]
+  cave cells directly touching sky: 0
+CHUNK BORDERS (cave-level pairs separated from sky pairs):
+  x-borders: 2 internal | air pairs 58007 | cave-level(crust) 4017 | cave-level(surface) 4017 | sky 53972 | surface-connected 2/2
+  z-borders: 2 internal | air pairs 53758 | cave-level(crust) 2020 | cave-level(surface) 2020 | sky 51738 | surface-connected 2/2
+ENTRANCES (breached columns: voxel top < noise height):
+  entrance columns: 0 | density 0.000% of 36864 columns | cap 1.562% (1 per 64 columns) [under cap]
+  4x4-chunk region tiles: 1 sampled (window-aligned; a partial tile counts as one region) | tiles with >=1 entrance: 0 (0.0%) | floor: >= 60% [BELOW FLOOR]
+    tile (0,0) at chunks (10, 8): 0 entrances
+SHAFT x 706..717 y 35..48 z 633..635:
+  surface heights 34..39 (crust 31..36); cave air cells inside box: 0; sky air inside box: 414
+  nearest cave cell: (718,36,619) — 15.4 blocks from box center (dx 7 dz -15 dy -5)
+STRIP-MINE SIM (2x2 horizontal tunnel along x, per depth):
+  y=-8 (depth 8): lines with >=1 hit 191/191 (100.0%) | intersections 543 | mean run 7.0 | intersections per 1000 tunnel-blocks 14.8
+  y=-20 (depth 20): lines with >=1 hit 179/191 (93.7%) | intersections 515 | mean run 4.6 | intersections per 1000 tunnel-blocks 14.0
+  y=-40 (depth 40): lines with >=1 hit 191/191 (100.0%) | intersections 601 | mean run 10.0 | intersections per 1000 tunnel-blocks 16.4
+  y=-70 (depth 70): lines with >=1 hit 191/191 (100.0%) | intersections 621 | mean run 7.4 | intersections per 1000 tunnel-blocks 16.9
+  y=-100 (depth 100): lines with >=1 hit 191/191 (100.0%) | intersections 632 | mean run 6.4 | intersections per 1000 tunnel-blocks 17.2
+ORES (exposure on cave walls):
+  coal: total 23835 | exposed-to-cave-air 1290 (5.4%) | floating-in-air 0
+  iron: total 7201 | exposed-to-cave-air 624 (8.7%) | floating-in-air 0
+  gold: total 2051 | exposed-to-cave-air 213 (10.4%) | floating-in-air 0
+  lapis: total 941 | exposed-to-cave-air 35 (3.7%) | floating-in-air 0
+  diamond: total 324 | exposed-to-cave-air 23 (7.1%) | floating-in-air 0
+MESH VERTICES over 9 chunks (face-count seam, §6.2): terrain 5039154 | plants 11796 | water 53400
+VERTICAL SLICE z=634 x 666..757 y 23..60 ('#'=solid '.'=cave '~'=water ' '=sky 'S'=shaft box):
+  60                                                                                     ########
+  59                                                                                    #########
+  58                                                                                   ##########
+  57                                                                                   ##########
+  56                                                                                  ###########
+  55                                                                                 ############
+  54                                                                                #############
+  53                                                                               ##############
+  52                                                                              ###############
+  51                                                                             ################
+  50                                                                            #################
+  49                                                                         ####################
+  48                                         SSSSSSSSSSSS                  ######################
+  47                                         SSSSSSSSSSSS                 #######################
+  46                                         SSSSSSSSSSSS              ##########################
+  45                                         SSSSSSSSSSSS            ############################
+  44                                         SSSSSSSSSSSS        ################################
+  43                                         SSSSSSSSSSSS       #################################
+  42                                         SSSSSSSSSSSS     ###################################
+  41                                         SSSSSSSSSSSS   #####################################
+  40                                         SSSSSSSSSSSS########################################
+  39                                       ##SSSSSSSSSSSS########################################
+  38                                       ##SSSSSSSSSSSS########################################
+  37                                      ###SSSSSSSSSSSS########################################
+  36                                      ###SSSSSSSSSSSS########################################
+  35                                      ..#SSSSSSSSSSSS########################################
+  34                                      ..#####################################################
+  33                                     ########################################################
+  32                                #############################################################
+  31                              ###############################################################
+  30                            #################################################################
+  29                          ###################################################################
+  28                         ####################################################################
+  27                        #####################################################################
+  26                     ########################################################################
+  25                   ##########################################################################
+  24                 ############################################################################
+  23                #############################################################################
