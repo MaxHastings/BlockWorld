@@ -754,3 +754,16 @@ alpha, whether mountains-at-55.7% is too dominant.
   docs read; build/test/perf/histograms measured — see §2). Findings (a)–(g)
   verified with refinements; new findings N1–N12; 10 work steps defined.
   Executor appends measured numbers per step here.
+- Dec 2026 (Step 0.1): baseline re-measured, all §2 numbers reproduced.
+  `cargo build --release` warning-free (only the exempt `block` future-incompat
+  notice). `cargo test --release`: 73 passed, 0 failed, 1 ignored (1.2 s).
+  Worker perf (`profile_worker -- --ignored --nocapture`, standalone runs):
+  persistent cache 104.6 / 105.7 / 106.1 ms/chunk (median 105.7; budget 110 ms,
+  margin ~4.3 ms); fresh-per-request 236.7–241.3 ms/chunk; ratio 2.24–2.28×.
+  First run read 111.4 ms under a transient load spike (unrelated builds on the
+  machine); sustained runs match the 105.4 baseline. Biome histogram, seed 42,
+  40k columns: plains 4563 (11.4%), forest 4183 (10.5%), taiga 7614 (19.0%),
+  desert 1357 (3.39%), mountains 22283 (55.7%) — identical to §2. Ocean fraction
+  re-measured over 360k columns (−300..300): 25.97% below Y 0 (GEN_NOTES logged
+  ~26.5% over its own sample window). Cave porosity over chunks (0..2)²: 7.83%
+  (§2 logged ~7.9%). No behavior changes; docs-only commit.
