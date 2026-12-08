@@ -197,8 +197,10 @@ post-1.8 classic feel, not literal 1.7.3):
    **Branch rates** (0.08/step, 40–70 steps) are nowhere documented → ours,
    DESIGN-JUDGMENT. Density is ours: beta was sparser (~1-in-15 chunks
    started a system) — we keep generous volume for findability (GEN_NOTES §5
-   porosity target 5–8% is **[proposed]**; DESIGN-JUDGMENT to exceed beta
-   density because the owner's failure mode is "found nothing", not "too many").
+   porosity target 5–8% is **[proposed]**; this design gates 4–8% (§3.2/§7.2,
+   widened downward for the fallback ladder's headroom) — DESIGN-JUDGMENT to
+   exceed beta density because the owner's failure mode is "found nothing",
+   not "too many").
 2. **Surface entrances** — cave openings the player can see and walk into:
    a single deterministic entrance pass (§3.3, rewritten by critic round 1)
    opens thinned candidate columns with shallow caves; shallow-starting carvers
@@ -241,9 +243,11 @@ post-1.8 classic feel, not literal 1.7.3):
 
 ### 3.1 Algorithm
 
-Replace the **tunnel noise band** (|noise2| < 0.014, `src/terrain.rs:179`) with
-**deterministic region-seeded carver walks**; keep the **cavern noise** carve
-(Perlin > 0.53, unchanged initially) as the room-volume backbone:
+Replace the **tunnel noise band** (|noise2| < 0.014 — the `TUNNEL_THRESHOLD`
+constant lives at `src/terrain/voxels.rs:298`; the noise fn is
+`cave_tunnel_noise`, `src/terrain.rs:179`) with **deterministic region-seeded
+carver walks**; keep the **cavern noise** carve (Perlin > 0.53, unchanged
+initially) as the room-volume backbone:
 
 - **Cave regions:** the world is partitioned into R×R-chunk regions
   (`CAVE_REGION_CHUNKS = 4` → 256×256 blocks). Region seed =
@@ -332,7 +336,7 @@ Replace the **tunnel noise band** (|noise2| < 0.014, `src/terrain.rs:179`) with
 | `ENTRANCE_MIN_SPACING` | 6 (Chebyshev radius, columns) | yes | DESIGN-JUDGMENT — **new (critic round 1):** the draft's entrance mechanism overshoots the ≤1/64-columns cap ~8–10× with no thinning knob; this is the thinning knob (kept density ≈ 1/(2T+1)² + correction; cap side binds; probe decides, §3.3) |
 | `RAVINE_CHANCE_PER_8x8_REGION` | ~25% (S5, owner-gated) | yes | DESIGN-JUDGMENT (existence VERIFIED-BETA post-1.8 [3][4]) |
 | `RAVINE_WIDTH` / `RAVINE_DEPTH` | 5..=15 / 40..=80 | yes | DESIGN-JUDGMENT |
-| Porosity target | 4–8% (test range 3–12% unchanged) | — | GEN_NOTES §5 [proposed] |
+| Porosity target | 4–8% (test range 3–12% unchanged) | — | this design [proposed] — widens GEN_NOTES §5's ~5–8% proposal downward to 4% so fallback-ladder rung (2) (density reduction, §6.2) can land without breaching the design band; predicted ~5.5–6% (§7.2) sits mid-band; GEN_NOTES §5 records the final constants + band at implementation |
 
 ### 3.3 Entrance pass (S3) — rewritten by critic round 1
 
@@ -357,9 +361,16 @@ chunk's own post-carve snapshot:
    surface during carving (carve ceiling stays height−3, §3.1). One mechanism
    makes every opening, so the cap applies uniformly.
 2. **Thin (fixed scan order over the snapshot):** keep a candidate iff no
-   kept candidate lies within Chebyshev radius `ENTRANCE_MIN_SPACING`
-   (default 6 columns). The predicate reads only the snapshot, so the result
-   is independent of scan order and of generation order.
+   already-kept candidate lies within Chebyshev radius `ENTRANCE_MIN_SPACING`
+   (default 6 columns). The scan order is part of the mechanism — pin it and
+   record it (any fixed order, e.g. row-major over the chunk's 16×16 columns).
+   The predicate reads only the snapshot, so the result is a deterministic
+   pure function of (snapshot, pinned scan order) and never of generation
+   order — but greedy thinning is in general **scan-order sensitive**: two
+   candidates within 2T of each other can swap which one is kept under a
+   different scan order. That is fine and intended — the contract is
+   determinism, not scan-order invariance (see the §7.3 purity sweep, which
+   does NOT reverse the scan).
 3. **Apply (own footprint only):** for each kept column, clear cells from the
    column's shallowest carved cell up to and including the surface block
    (`y = height`). Never writes a cell outside the chunk's footprint; never
@@ -379,6 +390,11 @@ kept density ~1.4×. Tuning order if the band is missed: `ENTRANCE_MIN_SPACING`
 (primary, upward toward the cap side, downward toward the floor) →
 `CAVE_BREACH_DEPTH` → `SHALLOW_CARVER_FRACTION`. The feasible spacing range
 must be re-measured at S3 with the hardened probe before the gate is declared.
+**Terminal case (pinned — round 2):** if the band is still missed after the
+full ladder (no `ENTRANCE_MIN_SPACING` value lands it), record the measured
+numbers and itemize the concession to the owner (F11) at playtest — the same
+mechanics as the §7.2 pocket escalation: the gate is never silently relaxed
+and the slice never stalls.
 
 **Probe obligation (fails loudly on both sides):** S1 hardening adds per-region
 entrance counts + global density, and the S3 gate asserts BOTH bounds; a run
@@ -618,7 +634,7 @@ plus seed 42 and 987654 cross-checks; constants tuned to hit them:
 | Largest component share | 50.3% | report (no gate) |
 | Surface openings | 0 | **≥ 1 per 4×4-chunk region in ≥ 60% of sampled regions; ≤ 1 per 64 columns** — two-sided, probe fails loudly on either side (§3.3) |
 | Porosity | 8.25% | **design target 4–8%** (probe-reported; the standing test `cave_porosity_stays_in_range` keeps 3–12% as the catastrophic-drift guard — the 4–8% band is gated only once S2–S3 constants land, with the test range unchanged unless owner-signed) |
-| Columns with cave within depth 8 | 16.9% | **≥ 16% non-regression** (critic round 1: the draft's ≥14% silently permits a 17% relative drop in dig-findability — the owner's exact failure mode; if measurement shows ≥16% unreachable at sealed-S2 without busting porosity/connectivity targets, record the number and itemize the concession to the owner (F11), never relax silently) |
+| Columns with cave within depth 8 | 16.9% | **≥ 16% non-regression** (critic round 1: the draft's ≥14% silently permits a 17% relative drop in dig-findability — the owner's exact failure mode. Concession trigger, round 2, aligned with the priority order below: the concession fires ONLY when the tuned best at sealed-S2 — after the priority order is applied with shallow protected FIRST — still measures < 16%; record the number and itemize the concession to the owner (F11), never relax silently. A miss that only conflicts with a LOWER-priority target (reachability/pockets/porosity) is resolved by the priority order — shallow wins those conflicts — not by concession) |
 | Ore floating-in-air | 0 | **0** (invariant) |
 | Bedrock at WORLD_FLOOR, all columns | intact | **intact** (invariant) |
 | Air above own column height | 0 (crust) | **0** (invariant, restated: no carved cell at `y >` the column's noise height; entrances replace the surface block at `y == height`, never above it) |
@@ -643,6 +659,19 @@ tuning step even when a gate fails (no over-claim). **Pocket escalation:** if
 S2 records the measured number and escalates itemized to the owner — the gate
 is not silently relaxed and the slice does not stall forever.
 
+**Concession mechanics (pinned — round 2; applies to the pocket escalation
+and the shallow-gate concession above):** WHAT gets itemized — the measured
+number, the tuning attempts made, and why the target is unreachable with the
+stated knobs. WHERE it is recorded — a DECISIONS.md entry + this doc's change
+log + the slice's owner playtest criteria list as an explicit accept/reject
+item. WHO decides — the owner, at playtest. How the gate reconciles: owner
+accepts → the bound is updated to the recorded number under the DECISIONS
+citation (the probe assertion for that metric is downgraded to a report; the
+check is never deleted and never weakened silently); owner rejects → the
+slice reverts or the constants are re-tuned at the owner's direction. Either
+way the slice ends tree-green — a concession never leaves a failing automated
+check in the tree.
+
 ### 7.3 Full-domain invariant sweeps (not lucky samples)
 
 - Bedrock: every column in every sampled window, `WORLD_FLOOR` solid.
@@ -650,10 +679,21 @@ is not silently relaxed and the slice does not stall forever.
   the bound tightens to `height − 3` (crust); post-S3, `y == height` AIR is
   legal **only** at entrance-pass columns (sweep asserts: every column with
   AIR at `height` is an entrance-pass column, and no opening violates the
-  `ENTRANCE_MIN_SPACING` thinning).
-- Entrance-pass purity: the pass's output is a pure function of the chunk's
-  post-carve snapshot — asserted by re-running generation with the pass
-  re-ordered internally (candidate scan reversed) → identical voxels.
+  `ENTRANCE_MIN_SPACING` thinning — the thinning check is PER-CHUNK: kept
+  openings within one chunk are pairwise Chebyshev > `ENTRANCE_MIN_SPACING`
+  apart, which greedy thinning guarantees. Cross-border opening pairs are
+  NOT constrained by the per-chunk pass — the global guard is the probe's
+  density cap (§7.2), measured across the window, not pairwise spacing).
+- Entrance-pass purity (round 2 correction — the draft's scan-reversal
+  assertion contradicts the pinned greedy thinning, which is scan-order
+  sensitive in general): the pass's output is a pure function of the chunk's
+  post-carve snapshot and the pinned internal scan order — asserted by
+  same-seed determinism (`same_seed_produces_same_voxels`) + the chunk-order
+  sweep (`generation_order_does_not_change_voxels`; generation order never
+  enters the pass). A candidate-scan-REVERSED run is NOT expected to give
+  identical voxels (two candidates within 2T can swap which is kept under
+  reversal); a reversed-scan run may be used as an optional robustness report
+  (kept density still within the §7.2 band), never as a gate.
 - Ore: every ore cell in the window has ≥1 solid neighbor (full window).
 - Water: cave air below SEA_LEVEL under dry columns is AIR; water cells only
   above column tops (full window).
@@ -896,11 +936,20 @@ Simplicity) — the draft covered three (critic round 1 adds Simplicity):
   independent of `CAVE_REGION_CHUNKS = 4`.
 - Acceptance (automated — corrected by critic round 1: the draft's "≥1 ravine
   per sampled 8×8 region at the default chance" is unreachable at 25% per
-  region — it would fail ~75% of regions, a flaky gate): probe samples ≥16
-  8×8-chunk regions and asserts (a) ≥1 region contains a ravine, (b) the
-  fraction of regions containing a ravine is within a band around the 25%
-  default (e.g. 10–45% at n=16); (c) ravine-bottom cave connectivity test;
-  (d) no perf regression (budgets re-measured); CI green.
+  region — it would fail ~75% of regions, a flaky gate. Round 2 de-flake:
+  round 1's replacement was still flaky — "≥1 of n=16" misses ~1% of runs at
+  the 25% default (0.75¹⁶), and the example band 10–45% at n=16 fails ~9% of
+  runs; a gate that fails on a healthy build is exactly the defect class round
+  1 removed): probe samples ≥32 8×8-chunk regions and asserts (a) ≥1 region
+  contains a ravine (miss probability ≈ 0.75³² ≈ 1e-4 at the default — not
+  flaky), (b) the fraction of regions containing a ravine is ≤ 50%
+  (overshoot guard against the chance being accidentally raised; P(fail) at
+  the 25% default < 0.5%; the rarity side — too rare for the owner to see —
+  is the owner itemization below, not a gate), (c) ravine-bottom cave
+  connectivity test; (d) no perf regression (budgets re-measured); CI green.
+  Any band the executor substitutes for (b) must pass with ≥99% probability at
+  the 25% default chance (binomial check at the sample size) — never a gate
+  that fails on a healthy build.
 - Owner playtest criteria (itemized — F11 lesson, NO silent default):
   - **Rarity math (new, critic round 1):** at 25% per 512×512 blocks, the
     owner's 192×192 window contains a ravine with only ~3.5% probability —
@@ -945,10 +994,12 @@ Simplicity) — the draft covered three (critic round 1 adds Simplicity):
   for it.
 - Critic rounds (M6) before the executor begins: re-run §1 measurements,
   attack every claim; corrections recorded in this doc's change log.
-  **Round 1: DONE (2026-12-08, this revision — all §1 measurements re-verified,
-  corrections below). Round 2: pending — must re-check this revision's new
-  claims (entrance-thinning arithmetic, pocket/priority ordering, S2 hard
-  gates) before the executor starts.**
+  **Round 1: DONE (2026-12-08 — all §1 measurements re-verified, corrections
+  below). Round 2: DONE (2026-12-08 — light clarity pass over the round-1
+  revision: entrance-thinning arithmetic, pocket/priority ordering, S2 hard
+  gates, golden-S2 sequence, pocket-replay disposition, S5 gate, and global
+  number consistency re-checked against an executor that cannot see the game;
+  wording fixes recorded below — the settled mechanisms are unchanged).**
 
 ## 10. Risks and rollback
 
@@ -972,6 +1023,13 @@ Simplicity) — the draft covered three (critic round 1 adds Simplicity):
   -D warnings`, `cargo build --release`, `cargo test --release` (140+ passed,
   2 ignored). An interrupted run never leaves a half-state committed: work
   lands slice-by-slice, each slice revertable in one commit.
+- Gate failures under load (BUG-016): the suite has a recorded transient-
+  failure history (BUG-016 — observed 3 times; the candidates are the
+  load-sensitive wall-clock budget tests). If `cargo test --release` fails
+  unexpectedly at a commit, do NOT assume a regression: identify the failing
+  test, re-run it (and the full gate) under load before concluding anything,
+  and record any recurrence in `docs/BUGS.md` per its standing rule. Only a
+  test that fails on re-run counts as a defect (M5).
 - Guardrails honored throughout: never launch/kill GUI processes (all
   verification is headless examples/tests); `world.bwv`/`world.bak.bwv` are
   never touched by probes or tests (they use `Terrain::with_seed` only); no
@@ -999,9 +1057,10 @@ Simplicity) — the draft covered three (critic round 1 adds Simplicity):
    downstream slice, and check the generation worker budget headroom claim
    (16.6 ms today, 110 budget).
    **Round 1 verdict: ARITHMETIC CORRECTED, GATE REAL.** The "~130 avg steps"
-   figure is inconsistent with the pinned parameters (branch demand ≈ 528
-   steps/system → the 200 cap binds; effective ≈ 200/system → ≤57.6k steps/
-   chunk → +10–20 ms holds under the system-cap reading, §6.1). Worker
+   figure is inconsistent with the pinned parameters (total demand ≈ 528
+   steps/system — trunk ~98 + branches ~430, §3.1 — the 200 cap binds;
+   effective ≈ 200/system → ≤57.6k steps/chunk → +10–20 ms holds under the
+   system-cap reading, §6.1). Worker
    headroom is not the binding constraint; the mesher is. The S2 measure-
    before-proceeding gate stands, with a > ~40 ms trigger.
 3. **Porosity/connectivity targets vs mesher budget.** More carving = more
@@ -1123,3 +1182,40 @@ measured 0) — corrected (§1.2).
   §3.4 generation order gains the entrance_pass stage. Round 2 must re-check
   this revision's new claims (thinning arithmetic, pocket priority ordering,
   S2 hard gates) before the executor starts.
+- 2026-12-08 (critic round 2): LIGHT clarity pass over the round-1 revision
+  (M6) — settled mechanisms unchanged (entrance thinning design, S2
+  re-baseline placement, fallback ladder order, §7.2 priority order all
+  stand). Wording-level fixes: (1) §3.3 — the thinning claim "independent of
+  scan order" was false and contradicted the §7.3 scan-reversal purity
+  gate: greedy thinning is scan-order sensitive in general (two candidates
+  within 2T swap which is kept under reversal). Now: the scan order is pinned
+  as part of the mechanism; purity = determinism + chunk-order independence;
+  scan-reversal demoted to an optional robustness report, never a gate.
+  (2) §7.3 — the ceiling sweep's thinning check pinned PER-CHUNK (cross-
+  border opening pairs are unconstrained by the per-chunk pass; the global
+  guard is the probe's density cap). (3) §3.3 — terminal case for an
+  unreachable entrance band: ladder exhausted → record + itemized concession
+  (F11), never silent relax/stall. (4) §7.2 — shallow-gate concession
+  trigger aligned with the priority order (fires only when the shallow-first
+  tuned best still measures < 16%; conflicts with lower-priority targets are
+  resolved by the order, not by concession); concession mechanics pinned
+  (what gets itemized, recorded in DECISIONS.md + this doc's change log +
+  the slice's playtest criteria, decided by the owner at playtest, gate
+  reconciled by updating the bound under the DECISIONS citation — check
+  never deleted, tree always green). (5) §11 — BUG-016 guidance: an
+  unexpected gate failure is identified under load before being called a
+  regression; recurrences recorded in BUGS.md. (6) §8 S5 — ravine acceptance
+  de-flaked (round 1's example band 10–45% at n=16 fails ~9% of runs and
+  "≥1 of 16" misses ~1%): now n=32, presence-floor miss ≈1e-4, ≤50%
+  overshoot guard, substituted bands must pass ≥99% at the default chance.
+  (7) consistency: porosity target reconciled (this design's 4–8% band vs
+  GEN_NOTES §5's ~5–8% proposal — §3.2 tag corrected, §2 cross-reference
+  added); §12 verdict 2 "528 steps/system" labeled as TOTAL demand (trunk
+  ~98 + branches ~430, matching §3.1's ~430); tunnel-band citation corrected
+  to `TUNNEL_THRESHOLD` at `src/terrain/voxels.rs:298`. Verified landing
+  without change: envelope invariants + test pair as the sole envelope
+  acceptance (§3.1/§8 S2/§10); golden re-baseline same-commit sequence
+  (§7.5/§8 S2); pocket-replay dispositions (a)/(b)/(c) + never-delete/never-
+  weaken rule (§4.6); slice chain S1→S2→S3→S4/S4a→S5→S6 (§9); QA floor incl.
+  Simplicity pillar (§7.4); commit sketches + rollback per slice; interrupted-
+  run safety (§11); §1 histogram/pocket/depth arithmetic (sums check out).
