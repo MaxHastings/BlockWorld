@@ -1155,6 +1155,34 @@ mod highlight_tests {
     }
 }
 
+#[cfg(test)]
+mod held_icon_tests {
+    use super::*;
+
+    /// The held-block icon must stay inside NDC [-1, 1] for every aspect
+    /// ratio we ship, and inside the lower-right quadrant so it never crowds
+    /// the crosshair or the view center (consolidation Step 8.3 / finding
+    /// (g)). `held_vertices` is a pure function — no GPU needed.
+    #[test]
+    fn held_icon_stays_in_bounds_and_lower_right_quadrant() {
+        for aspect in [1.0f32, 16.0 / 9.0, 21.0 / 9.0] {
+            let vertices = held_vertices(Material::Stone as u32, aspect);
+            assert_eq!(vertices.len(), 18, "three cube faces, two triangles each");
+            for vertex in &vertices {
+                let [x, y, _] = vertex.position;
+                assert!(
+                    (-1.0..=1.0).contains(&x) && (-1.0..=1.0).contains(&y),
+                    "held icon vertex ({x}, {y}) left NDC at aspect {aspect}"
+                );
+                assert!(
+                    x > 0.5 && y < -0.4,
+                    "held icon vertex ({x}, {y}) left the lower-right quadrant at aspect {aspect}"
+                );
+            }
+        }
+    }
+}
+
 fn pipeline_layout(
     device: &wgpu::Device,
     label: &str,
