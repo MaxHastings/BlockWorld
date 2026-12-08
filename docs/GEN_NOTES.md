@@ -88,7 +88,8 @@ deeper **[proposed]**. This supersedes the old "terrain look identical" constrai
      `SHALLOW_CARVER_FRACTION` = 0.6 (start depth 3–7) / deep 0.4 (start 6–20).
   3. **Surface entrances** (S3) — one deterministic two-phase pure entrance pass
      per chunk: candidates = columns with a carved cell at depth ≤
-     `CAVE_BREACH_DEPTH` (tuned 6 → **12** at S3); greedy thinning at
+     `CAVE_BREACH_DEPTH` (tuned 6 → 12 at S3 → **20** in the reachability re-tune, DECISIONS #31
+      amendment / #32); greedy thinning at
      `ENTRANCE_MIN_SPACING` = **6** (Chebyshev radius, owner-tunable); apply =
      clear from the column's shallowest carved cell up to and including the
      surface block. Two-sided band gate (probe `--gate-entrances`): ≤ 1 opening
@@ -103,14 +104,16 @@ deeper **[proposed]**. This supersedes the old "terrain look identical" constrai
   pass (the S2 sealed state); entrances/ravines replace the surface block at
   `y == height`, never above it; bedrock floor intact; static water never enters
   caves (no aquifer — sub-sea caves stay dry sealed pockets, beta-faithful).
-- Measured state at S3–S5 (owner window, seed 2644525440): porosity 7.60%
-  crust-bound / 7.47% surface-bound (design target 4–8%; standing test guard
-  3–12%); depth-8 columns 16.2% (≥ 16% non-regression); pockets 0.23% (≤ 5%);
-  entrances 232 per 192×192 window (0.629%, cap 1.562%); reachability 13.83% —
-  itemized concession on the owner window (DECISIONS #31, owner accept/reject;
-  seed 42 15.70% / seed 987654 29.68% meet the ≥ 15% target).
-- Cost (measured, S5): voxel worker 17.0 ms/chunk; mesher sustained 94.9 ms/chunk
-  after the S4a column-span scan. Both ≤ 110 ms budgets (`docs/TECHNICAL.md`).
+- Measured state at the breach-20 re-tune (owner window, seed 2644525440):
+  porosity 7.62% crust-bound / 7.48% surface-bound (design target 4–8%;
+  standing test guard 3–12%); depth-8 columns 16.4% (≥ 16% non-regression);
+  pockets 0.19% (≤ 5%); entrances 283 per 192×192 window (0.768%, cap 1.562%);
+  reachability 18.88% surface-definition (≥ 15% target met with margin — the S3
+  owner-window concession is RESCINDED, DECISIONS #31 amendment; cross-checks
+  seed 42 21.89% / seed 987654 35.96%, both pass).
+- Cost (measured at the breach-20 re-tune): voxel worker 16.3–19.4 ms/chunk;
+  mesher sustained 92.5–97.5 ms/chunk after the S4a column-span scan (S5-era
+  figures 17.0 / 94.9). Both ≤ 110 ms budgets (`docs/TECHNICAL.md`).
 - Mitigation **landed** (S4a): the mesher scans per-column solid spans instead of
   all y-layers — interior cells with all-solid horizontal neighbors emit nothing
   and are skipped. Mesh-identical (face counts unchanged); the pre-redesign
@@ -231,3 +234,16 @@ See `docs/research/03-codebase-audit.md` for the full memo. Top items:
   on the owner window itemized in DECISIONS #31 (owner accept/reject at
   playtest). The pre-redesign proposal and cost estimate are kept as historical
   context; DECISIONS #10 (post-1.8 classic feel) stands.
+- Dec 2026 (reachability re-tune, breach 20): `CAVE_BREACH_DEPTH` 12 → **20** —
+  a §3.3 ladder rung the S3 tuning never tried (implementation-critic handover:
+  breach 16 → 13.91%, 20 → 18.88%, 24 → 19.10% owner-window surface
+  reachability; the "ladder exhausted" premise of DECISIONS #31 was false).
+  The S3 owner-window reachability concession (13.83% vs ≥ 15%) is RESCINDED:
+  at breach 20 the owner window measures 18.88% surface-definition (cross-checks
+  seed 42 21.89% / seed 987654 35.96%), entrance density 0.768% / 0.955% /
+  0.941% (cap 1.562%, floors met), pockets ≤ 0.31%, depth-8 columns 16.4%
+  (owner window), porosity 7.62% crust / 7.48% surface (owner window, inside
+  the 4–8% band) — all gates green on all three windows. Golden hashes
+  re-baselined in-commit (DECISIONS #32, #29/#30 sequence); the probe's
+  reachability check is restored as a real gate (DECISIONS #31 amendment).
+  Automated gates green — pending owner verification.

@@ -1684,3 +1684,61 @@ measured 0) — corrected (§1.2).
   pre-cave-run in the Phase 7 S1 AO commit 9a4de693 (QA.md's "four documented
   allows" is inaccurate — five exist); tracking comment added + ledger note
   appended (docs/BUGS.md). CI re-run green at the critic commit.
+- 2026-12-08 (re-tune agent, breach-20 re-tune): `CAVE_BREACH_DEPTH` 12 →
+  **20** — a §3.3 ladder rung the S3 tuning never tried. Basis: the
+  implementation critic's handover FINDING 1 (above) REFUTES the DECISIONS #31
+  "ladder exhausted" premise — critic measured breach 16 → 13.91%, 20 →
+  18.88%, 24 → 19.10% owner-window surface reachability; the orchestrator
+  decided to re-tune to breach 20 and rescind the concession. This commit
+  lands the generation change and the §7.5 golden re-baseline IN-COMMIT: new
+  hashes printed, guard re-pointed (DECISIONS #32 under the #29/#30
+  sequence), guard comment reworded, GEN_NOTES §5 parameter recorded.
+  MEASUREMENT (probe is the arbiter; every gate PASS — exit 0 on all three
+  windows with `--gate-entrances`, `--gate-seamless`, `--gate-reachability`;
+  surface definition unless noted; §7.2 owner-window targets):
+  - Owner window (seed 2644525440, chunks 10,8–12,10): reachability **18.88%**
+    (81,274 cells; crust-bound 18.77%) ≥ 15% PASS — breach 12 measured
+    13.83%, the concession target; entrances 283 (dry 203 / submerged 80),
+    density 0.768% vs cap 1.562% (under cap), floor met (1/1 window-aligned
+    tiles, 100%) — two-sided band exit 0; seamlessness exit 0 (x-borders 2/2:
+    58,780 air pairs, cave-level 4,773 crust / 4,773 surface; z-borders 2/2:
+    54,567, 2,826/2,826); pockets 0.19% (827 cells; crust-bound 0.23%) ≤ 5%
+    PASS; depth-8 columns 16.4% ≥ 16% PASS; porosity 7.62% crust-bound /
+    7.48% surface-bound — inside the 4–8% design band; components 248
+    surface / 250 crust-bound, largest 140,316 (32.6%); entrance-to-network
+    quality (report-only, §7.1): mean component 33,947 cells, 95.4% into
+    ≥ 100-cell comps (270/283), mean depth 34.3, max 93 — BETTER than breach
+    12 (28,390 / 94.0%).
+  - Seed 42 (chunks 0,0–2,2): reachability 21.89% PASS (breach 12: 15.70%);
+    entrances 352 (all dry), 0.955%, under cap, floor met — exit 0;
+    seamlessness exit 0 (x: 35,863 air pairs, cave-level 6,778/6,785; z:
+    35,498, 9,081/9,090); pockets 0.28% ≤ 5% PASS; depth-8 15.8% (report-only
+    — cross-seed windows are not gated, S2 precedent); porosity 7.28% crust /
+    7.20% surface — inside band; components 332, largest 69,654 (11.9%);
+    quality mean 18,633 cells, 93.2% ≥ 100-cell comps, mean depth 32.0.
+  - Seed 987654 (chunks 5,5–7,7): reachability 35.96% PASS (breach 12:
+    29.68%); entrances 347 (dry 221 / submerged 126), 0.941%, under cap,
+    floor met — exit 0; seamlessness exit 0 (x: 66,455 air pairs, cave-level
+    5,737/5,747; z: 68,475, 3,490/3,494); pockets 0.31% ≤ 5% PASS; depth-8
+    14.9% (report-only); porosity 8.46% crust / 8.29% surface — OUTSIDE the
+    4–8% design band (reported, not gated — S2/S3 precedent: the band is tuned
+    on the owner window; the standing 3–12% guard is green everywhere);
+    components 249, largest 93,159 (23.5%); quality mean 44,262 cells, 94.8%
+    ≥ 100-cell comps, mean depth 33.0.
+  - Ravine sanity (owner seed, `--ravines 32`): 5/32 regions (15.6%), gates
+    (a)+(b) PASS, exit 0 — detection unchanged at breach 20 (entrance shafts
+    are now ≤ 21 deep, still far under the ≥ 40-cell run criterion; the probe
+    comment citing "≤ 13 deep (breach 12 + surface)" is refreshed with the
+    gate restoration).
+  - NO GATE FAILED — no stop condition fired.
+  PERF (§6.2, standalone, one filter per `--nocapture` run; budget 110
+  ms/chunk): voxel worker 19.4 then 16.3 ms/chunk; mesher sustained
+  (`profile_worker_persistent_cache_vs_fresh`) 97.5 then 92.5 ms/chunk — both
+  within budget and within the S4a quiet range (91.2–97.7); no ladder trigger
+  fired (trigger = any measured run above 110; none observed).
+  LIGHTING seam (§4.4) re-measured at breach 20: 203 dry entrances sky-lit /
+  1,850 decay seams lit-but-attenuated (the stale 122/1,104 figures in the S3
+  entry are corrected separately under critic FINDING 2).
+  GOLDEN (§7.5, in-commit): DECISIONS #32 — (0, 1) `0x5e861d06efeb924a` →
+  `0xc46c4442b2121c66`, (1, 1) `0xb5debfd430359667` → `0xbd01ba06c7953b57`.
+  Automated gates green at this commit — pending owner verification.

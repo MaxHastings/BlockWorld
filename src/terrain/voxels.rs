@@ -681,11 +681,15 @@ fn carve_at(ctx: &mut CarveChunk, wx: i32, wy: f32, wz: i32, vr: i32) {
 /// Candidate depth: a column is an entrance candidate when it has >= 1 carved
 /// cell at depth <= CAVE_BREACH_DEPTH. S3 tuning: the §3.2 default 6 measured
 /// reachability 13.64% (< 15% gate) on the owner window; raised to 8, then 12
-/// — deeper connection points belong to larger components, and the cleared
-/// shaft itself adds depth <= 8 air (see the spec change log). Shallow-starting
-/// carvers supply the candidate mass; carving itself never breaches (ceiling
-/// stays height - 3).
-const CAVE_BREACH_DEPTH: i32 = 12;
+/// (13.83% — still under the gate; the concession was itemized, DECISIONS #31).
+/// Re-tune (DECISIONS #31 amendment, #32): 12 → 20 — the implementation critic
+/// measured the untried §3.3 rungs (16: 13.91%, 20: 18.88%, 24: 19.10% owner-
+/// window surface reachability); 20 meets the ≥ 15% gate with margin, is the
+/// minimal deviation from the S3 value, and improves entrance quality (mean
+/// connected component 28,390 → 33,947 cells; entrances into ≥ 100-cell
+/// comps 94.0% → 95.4%). Shallow-starting carvers supply the candidate mass;
+/// carving itself never breaches (ceiling stays height - 3).
+const CAVE_BREACH_DEPTH: i32 = 20;
 /// Thinning knob (§3.2/§3.3): a kept candidate blocks every column within
 /// Chebyshev radius ENTRANCE_MIN_SPACING. The probe is the arbiter of the
 /// resulting density against the §7.2 two-sided band; the §3.2 default 6

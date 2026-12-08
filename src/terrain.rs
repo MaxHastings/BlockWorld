@@ -703,9 +703,12 @@ mod tests {
     /// these chunks intentionally, exactly like the recorded ocean deltas.
     /// Cave-system S3 re-points them again under the same citation (DECISIONS
     /// #30): the entrance pass opens entrances inside the guard chunks too.
-    /// The guard now asserts the NEW baseline and resumes catching
-    /// unintended drift; any further drift is a generation regression and
-    /// the executor must stop and investigate.
+    /// The breach-depth re-tune (12 → 20, DECISIONS #31 amendment / #32)
+    /// re-points them once more under the #29/#30 sequence: deeper candidate
+    /// depth changes the entrance pass inside the guard chunks too. The guard
+    /// now asserts the NEW baseline and resumes catching unintended drift; any
+    /// further drift is a generation regression and the executor must stop and
+    /// investigate.
     ///
     /// Ocean chunks (-3, 3) and (-2, 3) contain submerged columns and
     /// changed in Step 2.1 (sandy ocean floors); their pre-change hashes are
@@ -716,8 +719,8 @@ mod tests {
 
         // Dry guards: strict, asserted at the cave-redesign baseline.
         let dry = [
-            ((0, 1), 0x5e861d06efeb924au64),
-            ((1, 1), 0xb5debfd430359667u64),
+            ((0, 1), 0xc46c4442b2121c66u64),
+            ((1, 1), 0xbd01ba06c7953b57u64),
         ];
         for &((cx, cz), expected) in &dry {
             terrain.chunk_voxels(cx, cz);

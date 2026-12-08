@@ -292,3 +292,22 @@ below is recorded here and can be vetoed at any time.
     probe assertion is never deleted or silently weakened. The automated suite
     carries NO failing check for this target (the concession never leaves a
     failing automated check in the tree).
+
+32. **Golden chunk hashes re-pointed a third time, at the breach-depth re-tune
+    (CAVE_BREACH_DEPTH 12 → 20), under the #29/#30 sequence (spec §7.5).** The
+    reachability re-tune adopts `CAVE_BREACH_DEPTH` 20 — a §3.3 tuning rung the
+    S3 ladder never tried, measured by the implementation critic (handover
+    FINDING 1: breach 16 → 13.91%, 20 → 18.88%, 24 → 19.10% owner-window
+    surface reachability) and re-measured in this re-tune (see the #31
+    amendment) — which changes generation inside the seed-42 dry-guard chunks:
+    the deeper candidate band opens a different, denser set of entrances there.
+    New baseline asserted by `golden_chunk_hashes_guard_consolidation`:
+    (0, 1) `0xc46c4442b2121c66`, (1, 1) `0xbd01ba06c7953b57` (S3-era values
+    `0x5e861d06efeb924a` / `0xb5debfd430359667`; S2-era values
+    `0xe8a5d6290b9e9b42` / `0xfb8932f6797601c5`). Re-baselined in the SAME
+    commit as the generation change per the §7.5 sequence recorded at #29/#30;
+    the guard comment is reworded under this entry, and after re-pointing the
+    guard resumes catching unintended drift. Owner-visible acceptance recorded
+    here; the entrance-frequency and breach-depth decisions remain owner
+    playtest items (the #31 concession is rescinded — see its amendment; the
+    owner may still reject the re-tuned constants at playtest).
