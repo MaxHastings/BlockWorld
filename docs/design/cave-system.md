@@ -63,6 +63,17 @@ chunks (5,5)–(7,7). Generation cost measured in-probe: 223 ms / 9 chunks
 (24.7 ms/chunk incl. probe cloning overhead); the worker-measured figure is
 16.6 ms/chunk (DECISIONS #19).
 
+**Critic round 1 re-measurement (2026-12-08):** all three windows were re-run
+headlessly on this revision's date and every figure above reproduced exactly
+(porosity 8.25% = 465,236/5,641,226; 14,881 comps; largest 233,938 = 50.3%;
+pocket histogram 2,282/42,317/40,406; sky-reachable 0.00%; entrances 0; owner
+shaft box 0 cave cells, nearest cave (718,36,619) at 15.4 blocks; seed 42
+19,155 comps / 49.7% / 0.00%; seed 987654 11,248 comps / 58.7% / 0.00%).
+In-probe generation cost varies run-to-run: owner window measured 215 ms
+(23.9 ms/chunk) on the critic re-run vs the recorded 223 ms (24.7) — within
+run variance; treat it as ~215–223 ms / 9 chunks. The budget-relevant number
+remains the worker-measured 16.6 ms/chunk (DECISIONS #19).
+
 ### 1.1 Connectivity — the network is blobs and pockets, sealed from the sky
 
 Owner window (seed 2644525440):
@@ -100,8 +111,14 @@ verification).
 
 - **Zero surface openings anywhere**, on all three seeds: the crust rule
   (`carve_caves` carves only `y ≤ height − 3`, `src/terrain/voxels.rs:337`)
-  guarantees no cave cell is within 3 blocks of any surface, and nothing
-  breaches the crust, so cave air is never connected to sky air.
+  guarantees no cave cell is within 3 blocks of **its own column's** surface,
+  and nothing breaches the crust, so cave air is never connected to sky air.
+  Precision note (critic round 1): the crust rule bounds each column against
+  itself only — a crust-level cave cell beside a column ≥4 blocks lower
+  (cliff face) would be geometrically exposed, but the probe's entrance
+  counter measured **0 such cells on all three windows**, so lateral cliff
+  exposure does not occur in practice at these seeds; S1 keeps the entrance
+  counter as the standing guard.
 - Consequences measured: skylight never enters caves (skylight 0 below the
   crust → FLOOR_LEVEL 1.5 → 10% silhouette, `src/terrain.wgsl:13,191`); ores
   are exposed on cave walls but nobody can see it from outside (coal 5.4%,
@@ -159,7 +176,7 @@ post-1.8 classic feel, not literal 1.7.3):
 | Current behavior | Documented beta/classic behavior | Tag |
 | --- | --- | --- |
 | Noise cheese blobs + thin tunnel sheets (1.17+ recipe) | Carver/worm tunnels, clustered into "Swiss cheese" connectivity; cheese noise is 1.17+ | Current = DESIGN-JUDGMENT (DECISIONS #10); target mechanism VERIFIED-BETA (community reconstruction [9][10][11]) |
-| Trunk/branch structure: none (noise field) | Carvers walk 85–112 steps, swerving, branching; ~1-in-15 chunks started a system | VERIFIED-BETA (community reconstruction) |
+| Trunk/branch structure: none (noise field) | Carvers walk 85–112 steps, swerving, branching; ~1-in-15 chunks started a system | Mechanism VERIFIED-BETA (multi-source, research 05 §3); 85–112 steps documented for the modern equivalent ([10] wiki) and reconstructed for beta ([9], social-media source citing two decompiles); the ~1-in-15 density is **single-source reconstruction** ([9]) — tag it as such, not VERIFIED-BETA |
 | Sealed caves, 0 entrances | Cave air not separated from surface air; openings occurred naturally (cliffs, hillsides, ravines post-1.8) | Current violates; target VERIFIED-BETA |
 | No ravines | Ravines arrived Beta 1.8 (absent in literal 1.7.3) | Ravine existence VERIFIED-BETA (post-1.8, [3][4]); our frequency DESIGN-JUDGMENT |
 | Dry pockets under sea floor (no aquifer) | Beta carved through everything below the crust incl. underwater; no aquifer concept | VERIFIED-BETA (research 05 §3) |
@@ -170,15 +187,22 @@ post-1.8 classic feel, not literal 1.7.3):
 
 1. **Connected tunnel networks** — worm-style carvers with 85–112-step trunks
    and seeded branching, intersecting into a network; cavern noise rooms stay
-   as volume. **VERIFIED-BETA** (mechanism + walk lengths: community
-   reconstruction, research 05 §3 [9][10][11]; exact branch rates are
-   reconstruction-quality). Density is ours: beta was sparser (~1-in-15 chunks
+   as volume. Tag audit (critic round 1, vs research 05 §3): the **mechanism**
+   (carver/worm tunnels were the actual beta generator, not a clone invention)
+   is **VERIFIED-BETA** — multi-source incl. minecraft.wiki [10] and two
+   decompile-based reconstructions [9][11]; research 05's own verdict summary
+   marks it CONFIRMED. The **85–112-step walk length** is documented for the
+   modern equivalent ([10]) and reconstructed for beta from [9] — a
+   social-media source; label beta-specific numbers reconstruction-quality.
+   **Branch rates** (0.08/step, 40–70 steps) are nowhere documented → ours,
+   DESIGN-JUDGMENT. Density is ours: beta was sparser (~1-in-15 chunks
    started a system) — we keep generous volume for findability (GEN_NOTES §5
    porosity target 5–8% is **[proposed]**; DESIGN-JUDGMENT to exceed beta
    density because the owner's failure mode is "found nothing", not "too many").
 2. **Surface entrances** — cave openings the player can see and walk into:
-   shallow-starting worms breach the surface, plus a deterministic
-   guaranteed-entrance pass over columns with shallow caves. How common:
+   a single deterministic entrance pass (§3.3, rewritten by critic round 1)
+   opens thinned candidate columns with shallow caves; shallow-starting carvers
+   supply the candidate mass (they no longer breach during carving). How common:
    **≥1 opening per 4×4-chunk region in ≥60% of regions, capped at ≤1 per 64
    columns** (targets, §7.2; frequency DESIGN-JUDGMENT, existence
    **VERIFIED-BETA** — cave air connected to surface air, research 05 §3).
@@ -230,22 +254,59 @@ Replace the **tunnel noise band** (|noise2| < 0.014, `src/terrain.rs:179`) with
   start depth is 3–7 for the shallow fraction (`SHALLOW_CARVER_FRACTION = 0.25`,
   the entrance knob) and 6–20 otherwise. Each step: seeded-RNG direction
   wander + advance 1 block; carve a **flattened spheroid** (horizontal radius
-  2, vertical radius 1–2) at the walk position; trunk length 85–112 steps
-  (VERIFIED-BETA), per-step branch chance `BRANCH_CHANCE_PER_STEP = 0.08`
-  spawning a 40–70-step child walk, total steps capped `MAX_WALK_STEPS = 200`.
+  2, vertical radius 1–2) at the walk position; trunk length 85–112 steps,
+  per-step branch chance `BRANCH_CHANCE_PER_STEP = 0.08` spawning a 40–70-step
+  child walk. **Step-budget semantics (pinned by critic round 1 — the draft
+  left this ambiguous, and both readings break something):**
+  - `MAX_WALK_STEPS = 200` caps the **total steps of one carver system**
+    (trunk + all descendants). A branch spawned at system-step `t` runs
+    `min(40..=70, 200 − t)` steps; child walks spawn **no further branches**
+    (exactly one branch level).
+  - Each step displaces **≤1 block per coordinate** (1 horizontal advance,
+    ≤1 vertical drift), so every carved cell of a system lies within 200
+    blocks (Chebyshev) of its system's start column.
+  - Consequence the draft missed: expected branch demand (0.08 × ~98 trunk
+    steps × 40–70 steps ≈ 430 branch steps on top of the trunk) **exceeds the
+    200 cap — the cap binds**, so effective length is ≈200 steps/system, not
+    the "~130 avg steps" §6.1 assumed. The cost arithmetic in §6.1 is
+    corrected accordingly; the cap also bounds reach for the envelope proof.
+- **Biome density conversion (pinned — was executor guesswork):** "base 32 ×
+  per-biome multiplier sampled at the carver's start column" must become a
+  deterministic count. Rule: per region, carver count
+  `n = floor(32 × m̄) + (1 if a region-seeded hash roll < frac(32 × m̄))`,
+  where `m̄` aggregates the multipliers over the region's columns (or the
+  multiplier of each slot's start column, if per-slot — either is acceptable
+  **iff** it is a pure function of (world seed, region coords, slot index),
+  never of generation order or neighbour state). Mountains 1.5× needs the
+  count to exceed 32; a per-carver keep/coin roll cannot represent >1, so
+  the count must be computed, not rolled.
 - **Carve ceiling/floor:** never at/below `WORLD_FLOOR` (bedrock intact,
-  DECISIONS #5). Ceiling: `height − 3` in S2 (sealed interim state); raised to
-  `height` (can remove the surface block → entrance) in S3 for shallow carvers,
-  plus the guaranteed-entrance pass (§3.3).
+  DECISIONS #5). Ceiling stays `height − 3` **at all times during the carve
+  pass** (S2 sealed state and S3 alike) — carving never reaches above
+  height−3. Entrances are created exclusively by the S3 entrance pass (§3.3,
+  rewritten by critic round 1: the draft's "shallow carvers carry the ceiling
+  to `height`" + breach-every-shallow-column mechanism overshoots the
+  entrance cap ~8–10× and is order-dependent as written).
 - **Per-chunk evaluation:** each chunk enumerates the carvers of its own region
-  plus the 8 surrounding regions (3×3 envelope — sufficient because any walk
-  intersecting the chunk starts within `MAX_WALK_STEPS ≈ 200` blocks, and the
-  envelope covers ≥256 blocks of reach) and carves only the cells inside its
-  own footprint. Two chunks sharing a border compute the **same** walk from the
-  same region seed → identical carving on both sides → seamless borders, and
-  generation order never matters (each chunk's output is a pure function of
-  the seed). This deliberately avoids beta's MC-7196 border bug ([13]) and its
-  populator-order bug ([18]).
+  plus the 8 surrounding regions (3×3 envelope) and carves only the cells
+  inside its own footprint. **Envelope soundness (proof obligation, not
+  prose):** with regions 256 blocks wide and a system's reach ≤ 200 blocks
+  (step-budget invariants above), a carver starting in a region ≥2 away is
+  ≥ 257 blocks from any cell of the chunk's region, hence cannot reach it —
+  the 3×3 envelope is exact. Two chunks sharing a border compute the **same**
+  walk from the same region seed → identical carving on both sides → seamless
+  borders. This deliberately avoids beta's MC-7196 border bug ([13]) and its
+  populator-order bug ([18]). **The argument holds only under the pinned
+  step-budget invariants; if the executor implements fresh per-branch budgets,
+  recursive branching, or >1-block steps, reach can exceed 256 and the
+  envelope silently breaks — that is why the acceptance is the test pair,
+  not this paragraph:** (1) order-independence sweep — chunks generated in
+  forward, reverse, and shuffled order produce byte-identical voxels
+  (`generation_order_does_not_change_voxels`, new); (2) cave-level
+  border-pair test — below-crust air pairs across every internal chunk border
+  of the sampled windows are contiguous cave air (probe, S1-hardened), i.e.
+  no walk that ends on one side of a border stops there. Both are HARD S2
+  acceptance criteria (§8), run on all three seeds' windows.
 - **Cavern noise rooms:** unchanged carve (`> 0.53`), same 2-voxel lattice +
   trilinear interpolation as today (cost proven in phase 4). Removing the
   tunnel band removes roughly half the per-voxel noise cost, funding the walk
@@ -258,7 +319,7 @@ Replace the **tunnel noise band** (|noise2| < 0.014, `src/terrain.rs:179`) with
 | `CAVE_REGION_CHUNKS` | 4 | no | DESIGN-JUDGMENT |
 | `CARVERS_PER_REGION` | 32 | yes (density knob) | DESIGN-JUDGMENT |
 | `CAVE_BIOME_DENSITY` (plains/forest/taiga/desert/mountains) | 0.7 / 1.0 / 1.0 / 0.6 / 1.5 | yes | DESIGN-JUDGMENT |
-| `TRUNK_STEPS` | 85..=112 | no | VERIFIED-BETA [9][10] |
+| `TRUNK_STEPS` | 85..=112 | no | documented (modern equivalent [10]) / reconstruction (beta [9]) |
 | `BRANCH_CHANCE_PER_STEP` | 0.08 | yes | DESIGN-JUDGMENT (branching documented [10]; rate reconstructed) |
 | `BRANCH_STEPS` | 40..=70 | no | DESIGN-JUDGMENT |
 | `MAX_WALK_STEPS` | 200 | no | DESIGN-JUDGMENT (enumeration envelope bound) |
@@ -267,29 +328,73 @@ Replace the **tunnel noise band** (|noise2| < 0.014, `src/terrain.rs:179`) with
 | `SHALLOW_START_DEPTH` / `DEEP_START_DEPTH` | 3..=7 / 6..=20 | no | DESIGN-JUDGMENT |
 | `CAVERN_THRESHOLD` | 0.53 (unchanged at first) | yes | existing DECISIONS #10 value |
 | `TUNNEL_THRESHOLD` | **removed** (band deleted; worms replace it) | — | — |
-| `CAVE_BREACH_DEPTH` | 6 | yes | DESIGN-JUDGMENT (guaranteed-entrance pass) |
+| `CAVE_BREACH_DEPTH` | 6 | yes | DESIGN-JUDGMENT (entrance-pass candidate depth) |
+| `ENTRANCE_MIN_SPACING` | 6 (Chebyshev radius, columns) | yes | DESIGN-JUDGMENT — **new (critic round 1):** the draft's entrance mechanism overshoots the ≤1/64-columns cap ~8–10× with no thinning knob; this is the thinning knob (kept density ≈ 1/(2T+1)² + correction; cap side binds; probe decides, §3.3) |
 | `RAVINE_CHANCE_PER_8x8_REGION` | ~25% (S5, owner-gated) | yes | DESIGN-JUDGMENT (existence VERIFIED-BETA post-1.8 [3][4]) |
 | `RAVINE_WIDTH` / `RAVINE_DEPTH` | 5..=15 / 40..=80 | yes | DESIGN-JUDGMENT |
 | Porosity target | 4–8% (test range 3–12% unchanged) | — | GEN_NOTES §5 [proposed] |
 
-### 3.3 Entrance pass (S3)
+### 3.3 Entrance pass (S3) — rewritten by critic round 1
 
-After carving, for each column that has a carved cell at depth ≤
-`CAVE_BREACH_DEPTH` and no opening yet, clear cells from the top of the shallow
-cave up to the surface in a radius-1 neighborhood (deterministic: no RNG, pure
-function of the column's own carved state). Shallow-starting worms breach
-naturally by carrying the ceiling to `height`. Entrance density is then tuned
-by `SHALLOW_CARVER_FRACTION` + `CAVE_BREACH_DEPTH` against the §7.2 targets; the
-upper bound (≤1 per 64 columns) prevents a Swiss-cheese surface.
+**Why the draft mechanism fails its own cap.** Measured today, 16.9% of
+owner-window columns have a cave within depth 8 (~12–14% within depth 6). The
+draft ("for each column that has a carved cell at depth ≤ `CAVE_BREACH_DEPTH`
+… clear … to the surface") breaches **every** such column → ~1 opening per
+6–8 columns ≈ 12–16% density, which is **8–10× over** the ≤1-per-64-columns
+cap (1.56%) — a Swiss-cheese surface, the exact failure the cap exists to
+prevent. No value of `SHALLOW_CARVER_FRACTION` or `CAVE_BREACH_DEPTH` reaches
+the cap: even breach-depth 2 leaves ~5–8% of columns. The draft also reads as
+sequential state ("no opening yet") — order-dependent as written.
+
+**The mechanism (deterministic, two-phase, pure).** One entrance pass per
+chunk, after the carve pass, never reading anything but the seed and the
+chunk's own post-carve snapshot:
+
+1. **Candidate set (read-only):** every column of the chunk with ≥1 carved
+   cell at depth ≤ `CAVE_BREACH_DEPTH` (default 6). Shallow-starting carvers
+   (start depth 3–7, `SHALLOW_CARVER_FRACTION`) are what make this candidate
+   mass exist — they create shallow cave volume; they do **not** breach the
+   surface during carving (carve ceiling stays height−3, §3.1). One mechanism
+   makes every opening, so the cap applies uniformly.
+2. **Thin (fixed scan order over the snapshot):** keep a candidate iff no
+   kept candidate lies within Chebyshev radius `ENTRANCE_MIN_SPACING`
+   (default 6 columns). The predicate reads only the snapshot, so the result
+   is independent of scan order and of generation order.
+3. **Apply (own footprint only):** for each kept column, clear cells from the
+   column's shallowest carved cell up to and including the surface block
+   (`y = height`). Never writes a cell outside the chunk's footprint; never
+   carves above `height` (§7.2 invariant holds: no AIR above the column's
+   noise height; openings replace the surface block, they never sit above it).
+
+**Band reachability (emergent density — the probe is the arbiter, not this
+arithmetic):** greedy spatial thinning keeps ≈ 1/(2T+1)² of the plane per
+kept site (a kept candidate blocks a (2T+1)² block), with a scan-order
+correction factor — for the ~12–16% candidate density here, kept density is
+roughly 0.6–2.2% at T = 4..6 (T=4 is BORDERLINE against the 1.56% cap; the
+exact value is emergent and must be measured). Default `ENTRANCE_MIN_SPACING`
+= 6 (~0.6–0.9%, safely under the cap). The floor is weak by comparison: ≥1
+opening per 65,536-column region is satisfied even at T ≈ 20 (~0.04% density
+≈ 25 per region), so the CAP is the binding side; each +1 of spacing shrinks
+kept density ~1.4×. Tuning order if the band is missed: `ENTRANCE_MIN_SPACING`
+(primary, upward toward the cap side, downward toward the floor) →
+`CAVE_BREACH_DEPTH` → `SHALLOW_CARVER_FRACTION`. The feasible spacing range
+must be re-measured at S3 with the hardened probe before the gate is declared.
+
+**Probe obligation (fails loudly on both sides):** S1 hardening adds per-region
+entrance counts + global density, and the S3 gate asserts BOTH bounds; a run
+that undershoots the floor (sealed again — the owner's original complaint) or
+overshoots the cap (Swiss-cheese) fails the gate with the measured numbers,
+not a prose note.
 
 ### 3.4 Composition with the existing generation order
 
-`generate_chunk` order is preserved: fill_column → **carve_caves (new interior)**
-→ place_ores → stamp_trees → fill_water. Ordering changes: none at the stage
-level. Within carving: worm enumeration replaces the tunnel-band noise pass;
-the cavern pass is unchanged. Trees gain a skip rule for breached columns
-(§4.3). Water fill is unchanged (dry-cave rule, §4.2). Ores unchanged (placed
-after carving, so cave walls can expose them).
+`generate_chunk` order: fill_column → **carve_caves (new interior)** →
+**entrance_pass (new, S3 only; no-op before S3)** → place_ores → stamp_trees
+→ fill_water. One new stage, placed so that ores can be exposed in entrance
+shafts, the tree skip rule (§4.3) sees the breached state, and water fill still
+runs last (dry-cave rule, §4.2 — submerged entrances stay dry air under the
+water column). Within carving: worm enumeration replaces the tunnel-band noise
+pass; the cavern pass is unchanged. Ores unchanged (placed after carving).
 
 ## 4. Integration rules
 
@@ -353,26 +458,64 @@ playtest).
 
 Entrances + worm corridors add cave-wall faces. The mesher is the thin budget:
 ~98–106 ms/chunk against 110 (TECHNICAL.md ~105.9; ARCHITECTURE sustained
-101.2–104.1; DECISIONS #18). Acceptance and fallback ladder (§6.2): measure
-both ignored benchmarks + face-count delta on the owner window; if over budget:
-(1) reduce `CARVERS_PER_REGION`/radii (owner-tunable constants), (2) land the
-mesher column-span scan optimization (GEN_NOTES §5 mitigation, deferred in
-phase 4) as its own perf slice, (3) only then an owner-signed budget change via
-a DECISIONS entry. **No silent budget raises** (M5).
+101.2–104.1; DECISIONS #18) — **the mesher, not the voxel worker (16.6 ms,
+huge headroom), is the binding constraint**. Face-growth risk is real and
+structural: corridors have a higher surface-to-volume ratio than noise blobs,
+so at equal porosity, worm networks emit more faces than today's cheese blobs;
+entrance shafts add a little more. Acceptance and fallback ladder (§6.2):
+measure both ignored benchmarks + face-count delta on the owner window. If over
+budget, the ladder is ordered by cost to gameplay quality (critic round 1
+reordered it — the draft put density reduction first, which trades away the
+§7.2 targets the same run is trying to hit): **(1)** land the mesher
+column-span scan optimization (GEN_NOTES §5 mitigation, deferred in phase 4;
+budget-neutral, no gameplay trade — it scans only solid spans instead of all
+304 y-layers) as its own perf slice **S4a** (contingency slice, scoped in §8);
+**(2)** reduce `CARVERS_PER_REGION`/radii (owner-tunable) — this trades cave
+volume, so §7.2 targets must be re-measured and the trade recorded (itemized
+owner note, F11); **(3)** only then an owner-signed budget change via a
+DECISIONS entry. **No silent budget raises** (M5). Timing: face-count delta is
+recorded at S2 (carvers land there), and the sustained mesher benchmark is
+measured at **S3** (entrances land there) — not deferred to S4, because the
+ignored benchmarks don't run under `cargo test`, so a tree-green S3 could
+otherwise hide an over-budget mesher until S4. Interaction: BUG-015 (3×3 light
+window) is deferred "until mesher optimization lands AND measured headroom
+exists" (DECISIONS #18) — if S4a lands, BUG-015's gate condition changes; the
+S4a slice must restate BUG-015's disposition, not silently un-defer it.
 
 ### 4.6 Persistence and the owner's existing save
 
 - `world.bwv` format unchanged (ADR #2 edit log). Same seed → the save loads,
   edits replay onto the NEW terrain (`insert_generated` replays the whole edit
   map). No migration, no save corruption, no backup rotation (seed unchanged).
-- Consequences for the owner's save: their shaft edits replay; the pocket may
-  now intersect a cave or sit near a new entrance (the dig site finally
-  connects — the desired outcome). Underground terrain differs from the old
-  generation below the crust; the owner only ever saw the pocket, so nothing
-  they built is displaced. Regeneration (R) still clears edits (documented,
-  tested behavior).
+- Consequences for the owner's save: their edits replay at identical
+  coordinates (the embedded test edit log — 4 AIR digs + 14 Stone placements
+  around (715,634), `src/game.rs` — is replayed verbatim by
+  `insert_generated`), so nothing the owner built is displaced; only the
+  natural terrain around it changes. Underground terrain below the crust
+  differs from the old generation. Regeneration (R) still clears edits
+  (documented, tested behavior).
+- **What the owner sees at the old dig site (three cases, pinned — the draft
+  assumed the good one):** (a) pocket floor intact — looks as before; (b) a
+  cave now sits under/around the dug cells — the pocket **opens into the
+  cave** (the desired "finally connects" outcome; the owner falls in or sees
+  connected air); (c) a cave eats the pocket floor's edge — partial floor
+  loss, the pocket widens into cave air. The draft stated only case (b) as
+  "the desired outcome"; cases (a)/(c) are legitimate and must not be
+  "fixed". The S3 walk-into-cave scenario must handle all three (find an
+  entrance, not assume the pocket connects).
+- **Test disposition rule (pinned):** `real_terrain_pocket_lands_on_floor`
+  hard-codes walk-path facts of the OLD terrain (1-block step at x=714 top 38,
+  spruce at x=705/707, pocket floor top 37, reach x ≥ 714.5). Terrain heights
+  are unchanged by this design, but new caves/entrances near (712–717,
+  633–635) can legitimately change the floor or the path. S3 must re-run it;
+  if it breaks on a legitimate cave interaction, **rewrite the assertions to
+  the new contract** (player reaches the pocket area, never embedded, and
+  either stands on a floor or descends into connected cave air — cases (b)/(c)
+  above), recording the justification in the slice change log. Never delete
+  the test, never weaken `assert_core_not_embedded`.
 - Golden chunk hashes **will change intentionally** (caves live inside the dry
-  guard chunks too) — re-baseline plan in §7.5.
+  guard chunks too) — re-baseline lands with the FIRST hash-changing slice
+  (S2), not S6; plan in §7.5.
 
 ## 5. Player-visible changes (what the playtest will show)
 
@@ -393,12 +536,19 @@ a DECISIONS entry. **No silent budget raises** (M5).
   cost (today: cavern check first, tunnel check when not cavern — phase-4
   change log: per-voxel sampling was 123.3 ms, lattice brought it to 66.1;
   worker now ~16.6 ms/chunk total, DECISIONS #19).
-- Worm enumeration estimate: 3×3 regions × 32 carvers = 288 walks/chunk,
-  ~130 avg steps each, flattened-spheroid cells mostly early-rejected outside
-  the chunk → estimated **+10–20 ms/chunk** (walk math ~5 ns/step; spheroid
-  visits ~10–20 ns each). Net generation ≈ 12–26 ms/chunk — far under the
-  110 ms worker budget, but the estimate must be **measured in S2 before the
-  slice proceeds** (M5: measured stalls are defects).
+- Worm enumeration estimate (corrected by critic round 1 — the draft's "~130
+  avg steps" is inconsistent with the pinned step budget): 3×3 regions × 32
+  carvers = 288 carver systems/chunk; with the 200-step system cap binding
+  (§3.1), ≤ 57,600 steps/chunk → at ~5 ns/step walk math plus ~10–20 spheroid
+  cell visits at ~10–20 ns each (mostly early-rejected outside the chunk),
+  estimated **+10–20 ms/chunk**, minus the tunnel-band lattice sampling that
+  is deleted (~half of today's per-voxel noise cost). Net generation stays far
+  under the 110 ms worker budget (roughly 16.6 − savings + 10–20). **The
+  estimate is UNMEASURED** (the draft's own
+  §12 admits it); the S2 measurement gate is the only evidence that counts,
+  and if it lands above ~40 ms/chunk the ladder in §6.2 applies to the voxel
+  worker as well (density constants down) — never a silent proceed (M5:
+  measured stalls are defects).
 - Acceptance: `profile_voxel_worker_generation` (`cargo test --release
   profile_voxel_worker -- --ignored --nocapture`) ≤ 110 ms/chunk sustained;
   recorded in the slice's change-log entry.
@@ -409,31 +559,52 @@ a DECISIONS entry. **No silent budget raises** (M5).
   110 ms — thin. Face-count seam: `mesh.terrain.len()` (countable vertex
   count) measured on the owner window before/after; the delta is recorded.
 - Acceptance: `profile_worker_persistent_cache_vs_fresh` ≤ 110 ms/chunk
-  sustained, run standalone (QA.md automated gates).
-- Fallback ladder (pre-committed, in order): (1) reduce owner-tunable density
-  constants; (2) land the mesher column-span scan optimization (GEN_NOTES §5
-  mitigation; the mesher scans all 304 y-layers per column — spans skip
-  fully-enclosed solid runs) as its own perf slice; (3) owner-signed budget
-  change via DECISIONS entry only. A measured stall above target is a BUGS.md
-  defect, never a footnote (M5).
+  sustained, run standalone (QA.md automated gates). **Measured at S3** (when
+  entrances land), not only at S4 — see §4.5 timing note.
+- Fallback ladder (pre-committed, ordered by gameplay cost — critic round 1
+  reordered the draft's ladder): trigger = any measured run above 110 ms/chunk
+  (a BUGS.md defect per M5, never a footnote). **(1)** land the mesher
+  column-span scan optimization (GEN_NOTES §5 mitigation; the mesher scans all
+  304 y-layers per column — spans skip fully-enclosed solid runs) as its own
+  perf slice **S4a** — budget-neutral, no gameplay trade; **(2)** reduce
+  owner-tunable density constants (`CARVERS_PER_REGION`, radii) — trades cave
+  volume, so §7.2 targets are re-measured and the trade itemized for the owner
+  (F11); **(3)** owner-signed budget change via DECISIONS entry only. The
+  draft's order (density first) was wrong: it degrades the very targets this
+  design exists to hit, before spending the budget-neutral win. A measured
+  stall above target is a BUGS.md defect, never a footnote (M5).
 
 ## 7. Verification strategy (QA.md floor, M4)
 
 ### 7.1 Feature→test mapping with countable seams
 
+**Seam-kind note (QA.md M4(a), critic round 1):** this design adds **no new
+draw code** — lighting reuses the existing seeded-BFS + shader path, ravines
+and entrances are voxel-data changes rendered by the existing mesher/shaders.
+The countable seams below are therefore world-data counters (probe), light
+values (`light_probe`), and mesh vertex counts (`mesh.terrain.len()`) — the
+correct kind for data-only features (F6's phantom class was a claimed feature
+with zero draw code; nothing here claims to render anything new). Any
+"it renders/looks right" claim stays OWNER-ONLY. Caveat: `cave_porosity_stays_in_range`
+(`src/terrain.rs`) counts cave air only below the crust (`height − 3`); after
+S3 it must be updated to count AIR at `y ≤` the column's noise height, or it
+silently under-counts entrance shafts — S3 acceptance includes that update
+(range stays 3–12%).
+
 | Feature (PRODUCT pillar) | PROVEN headlessly (named seam) | OWNER-ONLY |
 | --- | --- | --- |
 | Connected cave networks (Discovery) | probe component histogram + pocket fraction ≤5%; `cave_porosity_stays_in_range` (3–12%); new `cave_connectivity_targets_hold` (flood-fill counts) | tunnel/room character reads classic |
 | Surface entrances exist (Discovery/Readability) | probe entrance counter > 0; new `cave_entrances_exist_at_owner_seed` (countable: ≥1 opening in owner window) | openings visible at a glance |
-| Walk into a cave on foot (Discovery) | new `real_terrain_walk_into_cave_from_entrance` (owner seed: find entrance near shaft region, walk-sim descent, rests on cave floor — master-plan Step 2c pattern); existing `walking_in_a_cave_rests_on_the_cave_floor` etc. stay green | the walk itself feels right |
+| Walk into a cave on foot (Discovery) | new `real_terrain_walk_into_cave_from_entrance` (owner seed: deterministically find an entrance **within 64 columns of the owner's shaft box** — if none exists in the window the test FAILS loudly, it does not search wider or pass vacuously; walk-sim descent through the entrance, handle §4.6 cases (a)/(b)/(c); master-plan Step 2c pattern); existing `walking_in_a_cave_rests_on_the_cave_floor` etc. stay green (synthetic `cleared_game` — generation-independent) | the walk itself feels right |
 | Entrance light shafts (Readability) | `light_probe` value seam: entrance cell sky > 0, strictly decaying with depth (new test); NOT naga syntax | shaft visibly bright at noon, interior dim not black |
 | Cave darkness + torches | existing `light_probe_surface_bright_underground_dark`, `light_probe_near_torch_is_lit`; FLOOR_LEVEL naga validity (syntax only — presence NOT claimed from it) | dim silhouette, torch feel |
 | Ore exposure (Tamperability) | probe exposure report per ore; new full-window sweep `ore_never_floating` (floating = 0) | ore visible from cave walls |
 | Dry sub-sea caves | full-window invariant sweep: cave air below SEA_LEVEL under dry columns remains AIR; water only above column tops | underwater pockets look right |
-| Ravines (S5, owner-gated) | probe ravine detection (≥1 per sampled 8×8 region); ravine-bottom cave connectivity test | rarity/look accept-reject |
-| Chunk-boundary seamlessness | new cave-level border-pair test (below-crust air pairs across every internal border) + `generation_order_does_not_change_voxels` (order-independence sweep) | none |
+| Entrance-to-network quality (Discovery) | probe reports, per entrance, the size of its component and the depth it reaches; **report-only** metric (no gate) — a ≥15% reachability target met by entrances into shallow pockets would read as integration failure even while green | entrances lead somewhere, not just into pebbles |
+| Ravines (S5, owner-gated) | probe ravine detection over ≥16 sampled 8×8-chunk regions: fraction of regions containing ≥1 ravine within a band around the 25% default (the draft's "≥1 per sampled region" is unreachable at 25% — would fail ~75% of regions); ravine-bottom cave connectivity test | rarity/look accept-reject |
+| Chunk-boundary seamlessness | new cave-level border-pair test (below-crust air pairs across every internal border) + `generation_order_does_not_change_voxels` (**new** test — does not exist today; forward/reverse/shuffled order sweep) | none |
 | Bedrock intact | existing `bedrock_floor_is_unbreakable` + full-window floor-layer sweep | none |
-| Edits replay on new terrain (Tamperability) | existing `real_terrain_pocket_lands_on_floor` stays green on new terrain; `same_seed_produces_same_voxels` green | pocket may open into a cave |
+| Edits replay on new terrain (Tamperability) | existing `real_terrain_pocket_lands_on_floor` re-run at S3 with the §4.6 disposition rule (keep green, or rewrite assertions to the new contract with justification — never delete); `same_seed_produces_same_voxels` green | pocket may open into a cave |
 
 ### 7.2 Connectivity / entrance acceptance targets (probe-measured, set from this design)
 
@@ -443,55 +614,116 @@ plus seed 42 and 987654 cross-checks; constants tuned to hit them:
 | Target | Now | Acceptance |
 | --- | --- | --- |
 | Cave cells reachable from a surface opening | 0.00% | **≥ 15%** |
-| Cave cells in components < 100 ("pockets") | 18.3% | **≤ 5%** |
+| Cave cells in components < 100 ("pockets") | 18.3% | **≤ 5%** (primary tuning target; escalation rule below) |
 | Largest component share | 50.3% | report (no gate) |
-| Surface openings | 0 | **≥ 1 per 4×4-chunk region in ≥ 60% of sampled regions; ≤ 1 per 64 columns** |
-| Porosity | 8.25% | **4–8%** (test range 3–12% unchanged) |
-| Columns with cave within depth 8 | 16.9% | **≥ 14%** (non-regression: digging must still find caves) |
+| Surface openings | 0 | **≥ 1 per 4×4-chunk region in ≥ 60% of sampled regions; ≤ 1 per 64 columns** — two-sided, probe fails loudly on either side (§3.3) |
+| Porosity | 8.25% | **design target 4–8%** (probe-reported; the standing test `cave_porosity_stays_in_range` keeps 3–12% as the catastrophic-drift guard — the 4–8% band is gated only once S2–S3 constants land, with the test range unchanged unless owner-signed) |
+| Columns with cave within depth 8 | 16.9% | **≥ 16% non-regression** (critic round 1: the draft's ≥14% silently permits a 17% relative drop in dig-findability — the owner's exact failure mode; if measurement shows ≥16% unreachable at sealed-S2 without busting porosity/connectivity targets, record the number and itemize the concession to the owner (F11), never relax silently) |
 | Ore floating-in-air | 0 | **0** (invariant) |
 | Bedrock at WORLD_FLOOR, all columns | intact | **intact** (invariant) |
-| Cave cells above own column height | 0 (crust) | **0** (invariant; entrances remove the surface block, never air above it) |
-| Worker budgets | 16.6 / ~106 ms | **≤ 110 ms both** (measured, standalone) |
+| Air above own column height | 0 (crust) | **0** (invariant, restated: no carved cell at `y >` the column's noise height; entrances replace the surface block at `y == height`, never above it) |
+| Worker budgets | 16.6 / ~106 ms | **≤ 110 ms both** (measured, standalone; mesher measured from S3 per §4.5) |
+
+**Joint-achievability + priority (critic round 1).** These targets are NOT
+proven jointly satisfiable with the stated knobs, and the draft does not show
+a feasible region. Porosity arithmetic: deleting the tunnel band drops
+porosity to ~5.1–5.5% (tunnel-attributed 33.1% + most interp cells go with
+it); carvers at default add ~0.5% (32 systems/region × ≤200 steps × ~10
+cells ≈ 64k cells per ~10.8M underground cells per region — estimate, verify
+at S2) → ~5.5–6%, inside 4–8% with thin headroom upward. The pocket target is
+the hard one (spec's own risk table): ~14.9k components per 3×3-chunk window
+vs ~32 carver systems per 4×4 region — carvers thread a minority of blobs, so
+≤5% pockets may need `CARVERS_PER_REGION` up (porosity/faces up) or
+`CAVERN_THRESHOLD` tuning (volume up). **Priority order when targets conflict
+(pinned):** (1) shallow non-regression (owner's failure mode) → (2) entrance
+presence (owner sees mouths) → (3) reachability ≥15% → (4) pockets ≤5% →
+(5) porosity band. Tune in that order; the probe reports ALL metrics at every
+tuning step even when a gate fails (no over-claim). **Pocket escalation:** if
+≤5% is unreachable after the documented tuning procedure while (1)–(3) hold,
+S2 records the measured number and escalates itemized to the owner — the gate
+is not silently relaxed and the slice does not stall forever.
 
 ### 7.3 Full-domain invariant sweeps (not lucky samples)
 
 - Bedrock: every column in every sampled window, `WORLD_FLOOR` solid.
-- Ceiling: every carved cell ≤ its own column's height (full window).
+- Ceiling: every carved cell ≤ its own column's height (full window). Pre-S3
+  the bound tightens to `height − 3` (crust); post-S3, `y == height` AIR is
+  legal **only** at entrance-pass columns (sweep asserts: every column with
+  AIR at `height` is an entrance-pass column, and no opening violates the
+  `ENTRANCE_MIN_SPACING` thinning).
+- Entrance-pass purity: the pass's output is a pure function of the chunk's
+  post-carve snapshot — asserted by re-running generation with the pass
+  re-ordered internally (candidate scan reversed) → identical voxels.
 - Ore: every ore cell in the window has ≥1 solid neighbor (full window).
 - Water: cave air below SEA_LEVEL under dry columns is AIR; water cells only
   above column tops (full window).
+- Trees/plants: no trunk/leaf voxel above a breached column; zero plants in
+  breached columns (full window; §4.3 rules).
 - Determinism + order-independence: same seed → identical voxels (existing);
   chunks generated in forward, reverse, and shuffled order → identical voxels
   (new; kills the beta populator-order bug class, [18]).
 - Connectivity: flood-fill over the FULL window on all three seeds (not
   spot-samples); window-edge truncation reported alongside.
+- **Probe caveat (critic round 1):** from S3 on, "cave cell" must mean AIR at
+  `y ≤` the column's noise height, not the old crust-bound `y ≤ height − 3`
+  — the S1-hardened probe reports both definitions so pre/post baselines stay
+  comparable; every sweep above uses the post-S3 definition once S3 lands.
 
 ### 7.4 Real-owner-world scenarios (≥1 per pillar, QA.md M4(c))
 
+PRODUCT.md has FOUR pillars (Discovery, Tamperability, Readability,
+Simplicity) — the draft covered three (critic round 1 adds Simplicity):
+
 - Discovery: `real_terrain_walk_into_cave_from_entrance` at seed 2644525440
-  (entrance near the owner's shaft region; walk-sim descent; grounded on cave
-  floor; never clamped to surface — foot-aware fallback preserved).
+  (entrance within 64 columns of the owner's shaft box; walk-sim descent;
+  grounded on cave floor or descended into connected cave air per §4.6;
+  never clamped to surface — foot-aware fallback preserved).
 - Tamperability: owner pocket edits replay onto new terrain
-  (`real_terrain_pocket_lands_on_floor` green; `shaft_descent_from_cold_cache_never_clamps_to_the_surface` green).
+  (`real_terrain_pocket_lands_on_floor` re-run per the §4.6 disposition rule;
+  `shaft_descent_from_cold_cache_never_clamps_to_the_surface` green — falling
+  into a cave is fine, clamping to surface is not).
 - Readability: probe ASCII vertical/horizontal slice dumps of the owner window
   committed as baseline artifacts (owner can eyeball: `cargo run --release
   --example cave_probe -- 2644525440 10 8 12 10 --shaft 706 717 633 635 35 48
   --slice-z 634`). PNG dumps via the `material_map` pattern are a possible
   follow-up, not required.
+- Simplicity (added by critic round 1): caves reachable with the EXISTING
+  controls and zero digging — the walk-in scenario is the headless proof (the
+  owner today had to dig 0–4 blocks and found nothing; post-redesign a
+  visible entrance is walkable on foot); existing break/place tests prove
+  cave-wall interaction still gives instant feedback. OWNER-ONLY: no new HUD /
+  menus / controls for the cave experience; entrances readable at a glance.
 
 ### 7.5 Golden-hash RE-BASELINE plan (cave hashes change intentionally)
 
 - `golden_chunk_hashes_guard_consolidation` asserts dry-chunk hashes at seed
-  42 ((0,1), (1,1)). Caves live inside those chunks, so BOTH dry guards change
-  — intentional, exactly like the recorded ocean deltas (the test already has
-  a "recorded, not asserted" precedent for intentional changes).
-- At implementation: print the new hashes, record them in the test + a
-  DECISIONS.md entry (owner-visible acceptance, per M3/M5 rules), and note the
-  re-baseline in this doc's change log. The standing invariant becomes
-  `same_seed_produces_same_voxels` + order-independence; the golden guard is
-  re-pointed at the NEW baseline with a comment citing the DECISIONS id.
+  42 ((0,1), (1,1)). Caves live inside those chunks (seed-42 porosity 7.51%,
+  99.3% of columns carry ≥1 cave cell — verified by critic re-run), so BOTH
+  dry guards change — intentional, exactly like the recorded ocean deltas (the
+  test already has a "recorded, not asserted" precedent for intentional
+  changes).
+- **Scheduling (critic round 1 correction):** the re-baseline lands with the
+  FIRST hash-changing slice — **S2** — not S6. The draft's S6 placement would
+  fail S2's own "tree-green" acceptance: `cargo test --release` includes the
+  golden guard, which asserts the OLD hashes and would report "dry chunk
+  drifted — generation regression" the moment S2 changes carving. S2 must, in
+  the same commit: print the new hashes, update the guard's expected values,
+  record a DECISIONS.md entry (owner-visible acceptance, per M3/M5), reword
+  the stale guard comment ("MUST stay identical through Steps 2–7" — that
+  framing is consolidation-era; cite the cave redesign instead), and note the
+  re-baseline in this doc's change log. **Every later slice that changes
+  generation (S3 entrances may touch the guard chunks too) re-checks the
+  guard and re-points it under the same DECISIONS citation if it drifts.**
+  S6 keeps only the docs-coherence check.
+- The standing invariant becomes `same_seed_produces_same_voxels` +
+  order-independence; the golden guard is re-pointed at the NEW baseline with
+  a comment citing the DECISIONS id — after re-pointing it resumes catching
+  unintended drift, so its protective purpose holds (the dry-guard precedent
+  survives: the ocean deltas were never asserted, and the cave deltas are
+  asserted at the new baseline with owner-visible acceptance).
 - `cave_porosity_stays_in_range` keeps its 3–12% range (new model targets
-  4–8%); comment updated to cite this design doc.
+  4–8%); comment updated to cite this design doc, and the test's cave-cell
+  bound updated at S3 (§7.1 caveat) so it keeps measuring the right thing.
 
 ### 7.6 Coverage table (M1 — cave rows; full QA.md diff at handover)
 
@@ -522,11 +754,21 @@ plus seed 42 and 987654 cross-checks; constants tuned to hit them:
 
 ### S1 — verification tooling + pre-change baselines (class I)
 
-- Harden cave_probe: per-region entrance counts; cave-level (below-crust)
-  boundary air pairs separate from sky pairs; pocket-fraction and target
-  reporting against §7.2; ASCII slice dumps retained.
+- Harden cave_probe (executor must not guess the scope — pinned list):
+  (1) per-region entrance counts + global entrance density, with a **two-sided
+  assertion that fails loudly** on both the ≥1-per-region floor and the
+  ≤1-per-64-columns cap (§3.3); (2) cave-level (below-crust) boundary air
+  pairs separate from sky pairs — the seamlessness evidence; (3) pocket-fraction
+  and target reporting against §7.2; (4) **dual cave-cell definition** —
+  report metrics under both the crust-bound definition (pre-S3) and the
+  `y ≤ height` definition (post-S3), so baselines stay comparable when S3
+  changes what counts as a cave cell (§7.3 caveat); (5) ASCII slice dumps
+  retained; (6) nearest-cave-from-owner-shaft report (feeds §4.6 cases and
+  the S3 walk-in scenario).
 - Record pre-change baselines (owner seed + 42 + 987654): porosity, component
-  stats, reachability 0%, entrances 0 — committed as artifacts.
+  stats, reachability 0%, entrances 0, depth-8 columns — committed as artifacts
+  under `docs/design/cave-baselines/` (one file per window; path pinned — the
+  draft left it to guesswork).
 - Acceptance: probe compiles under clippy -D warnings; baselines committed; CI
   green. Owner criteria: none required (tooling); optional: owner eyeballs the
   ASCII slices (readability sanity).
@@ -535,47 +777,91 @@ plus seed 42 and 987654 cross-checks; constants tuned to hit them:
 
 ### S2 — carver-worm network replaces the tunnel noise band (class S)
 
-- Implement region-seeded deterministic carver walks (§3.1); delete the tunnel
-  band; keep cavern threshold 0.53 initially; ceiling stays `height − 3`
-  (sealed interim state — entrances come in S3).
-- Acceptance (automated): porosity 4–8% (`cave_porosity_stays_in_range`);
-  determinism + order-independence green; pocket fraction ≤5% (probe, tune
-  `CARVERS_PER_REGION`/radii); columns-within-depth-8 ≥ 14% (non-regression);
-  generation worker ≤110 ms measured (§6.1) — **measure before proceeding**;
-  face-count delta recorded (§6.2).
+- Implement region-seeded deterministic carver walks (§3.1, with the pinned
+  step-budget semantics and biome-count conversion); delete the tunnel band;
+  keep cavern threshold 0.53 initially; ceiling stays `height − 3` (sealed
+  interim state — entrances come in S3).
+- Acceptance (automated, HARD — the envelope proof is these tests, not §3.1's
+  prose):
+  - **Seamlessness pair:** cave-level border-pair test (S1-hardened probe:
+    below-crust air pairs across every internal border of all three windows
+    are contiguous) + `generation_order_does_not_change_voxels` (new test:
+    forward, reverse, and shuffled chunk order → byte-identical voxels), all
+    three seeds.
+  - Porosity: design target 4–8% reported (§7.2); standing test
+    `cave_porosity_stays_in_range` (3–12%) green.
+  - Pocket fraction ≤5% is the primary tuning target; if unreachable after
+    the §7.2 tuning procedure while (1)–(3) hold, record + escalate itemized
+    (F11), never stall or silently relax.
+  - Columns-within-depth-8 ≥ 16% non-regression (owner's failure mode); below
+    → record + itemized concession (F11), never silently relaxed.
+  - Generation worker ≤110 ms measured standalone (§6.1) — **measure before
+    proceeding**; if > ~40 ms/chunk, apply the §6.2 density rung before any
+    downstream slice.
+  - Face-count delta recorded (§6.2).
+  - **Golden-hash re-baseline lands here (§7.5):** new hashes printed, guard
+    re-pointed with a DECISIONS.md entry, stale guard comment reworded — same
+    commit, or this slice's tree is not green.
 - Owner playtest criteria (itemized accept/reject):
   - **Cave style:** worm-tunnel + cavern-room networks replacing noise-cheese
     blobs/thin sheets — accept/reject (this supersedes the DECISIONS #10
     cheese default; record the verdict).
+  - **Per-biome density multipliers** (plains/forest/taiga/desert/mountains,
+    §3.2) — reported table, accept/reject (added by critic round 1: the draft
+    called them owner-tunable but never itemized them — F11 gap).
   - Measured porosity + component numbers reported at playtest.
 - Commit sketch: `Replace tunnel noise band with deterministic carver-worm
   networks; retune cavern volume`. Rollback: single revert restores the noise
-  carve (tree green).
+  carve (tree green) — note the golden guard must be re-pointed back too.
 
 ### S3 — entrances + vegetation rules + entrance lighting (class S)
 
-- Ceiling → `height` for shallow carvers; guaranteed-entrance pass (§3.3);
-  tree skip rule for breached columns (§4.3); plant undisturbed-surface rule
-  (§4.3); entrance-light tests (§4.4).
-- Acceptance (automated): entrance density in §7.2 band (≥1 per 4×4 region in
-  ≥60% of regions, ≤1 per 64 columns); surface-reachability ≥15%; no trunk/leaf
-  voxel above a breached column (full-window sweep); plant count in breached
-  columns = 0; entrance `light_probe` > 0 decaying with depth; existing
-  cave-walk tests green; CI green.
+- Entrance pass per §3.3 (rewritten: two-phase pure candidate→thin→apply;
+  carve ceiling stays sealed — shallow carvers supply candidate mass, they do
+  not breach during carving); tree skip rule for breached columns (§4.3);
+  plant undisturbed-surface rule (§4.3); entrance-light tests (§4.4).
+- Acceptance (automated):
+  - Entrance density in the §7.2 band, **two-sided, probe fails loudly** on
+    overshoot (Swiss-cheese) or undershoot (sealed again); thinning knob
+    `ENTRANCE_MIN_SPACING` reported with the measured density.
+  - Surface-reachability ≥15% on all three windows; entrance-to-network
+    quality metric reported (§7.1 — entrances must lead somewhere, not into
+    pebbles; report-only, but an owner-facing number).
+  - No trunk/leaf voxel above a breached column; plant count in breached
+    columns = 0 (full-window sweeps, §7.3).
+  - Entrance `light_probe` > 0 decaying with depth (value seam).
+  - `real_terrain_pocket_lands_on_floor` re-run with the §4.6 disposition
+    rule (keep green, or rewrite assertions with justification — never
+    delete); `shaft_descent_from_cold_cache_never_clamps_to_the_surface`
+    green.
+  - `real_terrain_walk_into_cave_from_entrance` green (entrance within 64
+    columns of the owner's shaft box, or the test fails loudly).
+  - Mesher: sustained benchmark measured standalone ≤110 ms + face-count delta
+    recorded (§4.5/§6.2 — measured HERE, not deferred to S4, because the
+    ignored benchmarks don't run under `cargo test`).
+  - Golden guard re-checked (entrances may touch the guard chunks; re-point
+    under the S2 DECISIONS citation if drifted, §7.5).
+  - `cave_porosity_stays_in_range` cave-cell bound updated to `y ≤ height`
+    (§7.1 caveat), range unchanged (3–12%).
+  - Existing cave-walk tests green (synthetic — generation-independent); CI green.
 - Owner playtest criteria (itemized):
   - **Entrance frequency** at the measured density — accept/reject (tunable
     constants reported).
   - **Walk into a cave from the surface** (Discovery pillar) — accept/reject.
   - **Entrance light shafts** visible at noon; interiors dim, not black —
     accept/reject (FLOOR_LEVEL value re-confirm, DECISIONS #21).
+  - **What the owner's old dig site now shows** — §4.6 cases (a)/(b)/(c) shown
+    to the owner at the shaft coordinates (the "finally connected" promise is
+    checked against reality, not assumed).
 - Commit sketch: `Open surface cave entrances; skip trees over breaches;
   entrance light-shaft tests`. Rollback: revert (returns to sealed networks).
 
 ### S4 — water/ore integration + mesher budget acceptance (class S/I)
 
 - Document + test the dry-sub-sea rule (§4.2); ore floating=0 sweep; ore
-  exposure report; mesher face-count + both benchmarks measured (§6.2);
-  fallback ladder pre-committed.
+  exposure report; mesher face-count + both benchmarks re-measured with the
+  FINAL S2–S3 constants (§6.2 — first measured at S3, re-accepted here once
+  tuning is done); fallback ladder pre-committed (§4.5 order).
 - Acceptance (automated): invariant sweeps green (§7.3); worker budgets ≤110
   measured standalone; CI green.
 - Owner playtest criteria (itemized):
@@ -585,34 +871,66 @@ plus seed 42 and 987654 cross-checks; constants tuned to hit them:
 - Commit sketch: `Cave integration rules: dry sub-sea caves, ore-exposure
   invariant, mesher budget acceptance`. Rollback: revert (additive rules).
 
+### S4a — mesher column-span scan (CONTINGENCY perf slice; new in critic round 1)
+
+- Exists so the §6.2 fallback ladder rung (1) is real work an executor will
+  actually do, not an aspiration: land the GEN_NOTES §5 mitigation (mesher
+  scans precomputed per-column solid spans instead of all 304 y-layers) as
+  its own class-S perf slice, ONLY if the S3/S4 mesher measurement is over
+  budget or headroom is < ~5 ms. Budget-neutral: no voxel output changes —
+  proven by a voxel-compare guard before/after + golden hashes unchanged.
+- Acceptance: mesher benchmark ≤110 ms with recorded headroom;
+  `look-identical refactor guard` (voxel-compare before/after, QA.md test
+  categories); BUG-015 disposition restated (its deferral is gated on "mesher
+  optimization lands AND measured headroom exists" — landing S4a changes that
+  gate condition; record the new state, do not silently un-defer BUG-015).
+- Owner criteria: none (pure perf). Commit sketch: `Mesher column-span scan;
+  cave face budget headroom`. Rollback: revert (voxel-identical).
+
 ### S5 — ravines, owner-gated (class S)
 
 - Implement behind `RAVINE_*` constants (§3.2): rare curved surface cuts
   (width 5–15, depth 40–80) on land only; ravine bottoms connect to or seed a
-  cave network; no ravine in ocean columns.
-- Acceptance (automated): probe detects ≥1 ravine per sampled 8×8 region at
-  the default chance; ravine-bottom connectivity test; no perf regression
-  (budgets re-measured); CI green.
+  cave network; no ravine in ocean columns. Units pinned (critic round 1):
+  `RAVINE_CHANCE_PER_8x8_REGION` is per **8×8-chunk** area (512×512 blocks),
+  independent of `CAVE_REGION_CHUNKS = 4`.
+- Acceptance (automated — corrected by critic round 1: the draft's "≥1 ravine
+  per sampled 8×8 region at the default chance" is unreachable at 25% per
+  region — it would fail ~75% of regions, a flaky gate): probe samples ≥16
+  8×8-chunk regions and asserts (a) ≥1 region contains a ravine, (b) the
+  fraction of regions containing a ravine is within a band around the 25%
+  default (e.g. 10–45% at n=16); (c) ravine-bottom cave connectivity test;
+  (d) no perf regression (budgets re-measured); CI green.
 - Owner playtest criteria (itemized — F11 lesson, NO silent default):
+  - **Rarity math (new, critic round 1):** at 25% per 512×512 blocks, the
+    owner's 192×192 window contains a ravine with only ~3.5% probability —
+    the owner would almost never see one near the shaft. The playtest must
+    define the viewing window (fly to a probe-reported ravine region) or the
+    chance must be raised; itemize whichever the owner picks.
   - **Ravines present at the measured frequency** — explicit accept/reject;
-    if rejected, the constants disable them (code stays, gated).
+    gate mechanism pinned: if rejected, `RAVINE_CHANCE_PER_8x8_REGION` → 0
+    (code stays, gated) AND a DECISIONS.md entry records the rejection either
+    way (accepted or rejected — no silent zeroing).
   - Ravine look/rarity — accept/reject.
 - Commit sketch: `Add rare ravines (post-1.8 feature), owner-gated at
   playtest`. Rollback: set chance to 0 / revert.
 
-### S6 — docs, re-baseline, sign-off (class I)
+### S6 — docs, sign-off (class I)
 
 - GEN_NOTES §5 change log: chosen constants recorded (owner-tunable values
-  from S2–S5 tuning); ROADMAP/README/PRODUCT/ARCHITECTURE updates; QA.md
-  coverage-table diff against the checklist; BUGS.md dispositions for every
-  touched item; golden-hash re-baseline + DECISIONS entry (§7.5); this doc's
-  change log updated with critic rounds and the owner verdict.
+  from S2–S5 tuning, including `ENTRANCE_MIN_SPACING`); ROADMAP/README/
+  PRODUCT/ARCHITECTURE updates; QA.md coverage-table diff against the
+  checklist; BUGS.md dispositions for every touched item; this doc's change
+  log updated with critic rounds and the owner verdict.
+- Golden hashes: NOT re-baselined here (critic round 1 — the re-baseline lands
+  with S2, §7.5; S6 only verifies the guard is re-pointed with its DECISIONS
+  citation and that no later slice left it drifted).
 - Acceptance: docs coherent (mechanical grep: no dangling `TUNNEL_THRESHOLD`
   references); CI green. "Done" for the cave redesign requires a recorded
   OWNER_FEEDBACK entry (date, build, verdict, defects) — the owner playtest is
   the gate, not the terminal (M1).
-- Commit sketch: `Rebaseline cave docs and golden hashes; record owner
-  sign-off`. Rollback: revert (docs only).
+- Commit sketch: `Rebaseline cave docs; record owner sign-off`. Rollback:
+  revert (docs only).
 
 ## 9. Parallelization
 
@@ -621,22 +939,30 @@ plus seed 42 and 987654 cross-checks; constants tuned to hit them:
 - S2–S5: class S (coupled generation/mesher/lighting) — serial, single owner
   (orchestrator/executor), per PROCESS.md. Dependency chain: S1 → S2 → S3 →
   S4 → S5 → S6. S5 is independent of S4 but sequenced after it (budget
-  stability first).
-- Critic round (M6) before the executor begins: re-run §1 measurements, attack
-  every claim; corrections recorded in this doc's change log.
+  stability first). **S4a is a contingency slice off the S3/S4 mesher
+  measurement** (only if over budget or headroom < ~5 ms); when it triggers it
+  runs before S5 (budget stability first) and S5's re-measurement accounts
+  for it.
+- Critic rounds (M6) before the executor begins: re-run §1 measurements,
+  attack every claim; corrections recorded in this doc's change log.
+  **Round 1: DONE (2026-12-08, this revision — all §1 measurements re-verified,
+  corrections below). Round 2: pending — must re-check this revision's new
+  claims (entrance-thinning arithmetic, pocket/priority ordering, S2 hard
+  gates) before the executor starts.**
 
 ## 10. Risks and rollback
 
 | Risk | Mitigation | Rollback |
 | --- | --- | --- |
-| Worm enumeration cost overshoots estimate | Measured gate in S2 before proceeding; density constants are owner-tunable | Revert S2 |
-| Entrance density overshoots ("Swiss-cheese surface") | Upper bound ≤1/64 columns; `SHALLOW_CARVER_FRACTION`/`CAVE_BREACH_DEPTH` knobs; probe measures | Revert S3 |
-| Entrance density undershoots (owner finds nothing again) | Guaranteed-entrance pass as floor; ≥1-per-region target gated in S3 | Revert S3 |
-| Connectivity targets unreachable by tuning | Report honestly (no over-claim); tune carver count/length first; pocket target is the hard one | Revert S2 |
-| Mesher budget blown by face growth | §6.2 fallback ladder, in order; never silent raises | Revert or density reduction |
-| `real_terrain_pocket_lands_on_floor` breaks on new terrain | New terrain changes the pocket's surroundings; keep the test green or update it with justification in the slice change log | Revert S2/S3 |
-| Golden-guard "regression" alarm | §7.5 re-baseline pattern exists (ocean-delta precedent) + DECISIONS entry | — |
-| Walks crossing the 3×3 region envelope (seamless-border claim fails) | `MAX_WALK_STEPS = 200` bounds reach < 256-block envelope margin; order-independence + cave-level border-pair tests PROVE seamlessness, not assertion | Revert S2 |
+| Worm enumeration cost overshoots estimate (UNMEASURED) | Measured gate in S2 before proceeding; > ~40 ms/chunk → density rung before downstream slices; density constants owner-tunable | Revert S2 |
+| Entrance density overshoots ("Swiss-cheese surface") | `ENTRANCE_MIN_SPACING` thinning (new — the draft had NO thinning mechanism and overshoots ~8–10×, §3.3); two-sided probe assertion fails loudly | Revert S3 |
+| Entrance density undershoots (owner finds nothing again) | Candidate mass from shallow carvers + entrance pass as floor; ≥1-per-region target gated in S3, two-sided probe | Revert S3 |
+| Connectivity/pocket targets jointly unreachable | §7.2 priority ordering + tuning procedure + pocket escalation rule (record + itemize, never silently relax); probe reports all metrics every step | Revert S2 |
+| Mesher budget blown by face growth (corridors have higher surface/volume than blobs — structural) | §6.2 fallback ladder reordered (span scan S4a first — budget-neutral); never silent raises; measured at S3, not deferred to S4 | Revert or S4a |
+| `real_terrain_pocket_lands_on_floor` breaks on new terrain | §4.6 disposition rule: re-run at S3; keep green, or rewrite assertions to the new contract with justification — never delete, never weaken never-embedded | Revert S2/S3 |
+| Golden-guard "regression" alarm at S2 | §7.5 re-baseline lands WITH S2 (the draft's S6 placement would fail S2's own tree-green) + DECISIONS entry | Revert S2 (guard re-pointed back) |
+| Walks crossing the 3×3 region envelope (seamless-border claim fails) | Pinned step-budget invariants (§3.1: system cap 200, ≤1 block/step/coord, one branch level) make reach ≤ 200 < 256 exact; order-independence + cave-level border-pair tests PROVE seamlessness, not assertion | Revert S2 |
+| Entrance pass order-dependence (draft's "no opening yet" read) | §3.3 two-phase pure function over the post-carve snapshot; purity asserted in §7.3 sweep | Revert S3 |
 | Owner rejects the whole style | Every style decision is itemized accept/reject at playtest; slices are individually revertable | Revert slices |
 
 ## 11. Sizing + interrupted-run safety
@@ -653,7 +979,7 @@ plus seed 42 and 987654 cross-checks; constants tuned to hit them:
 - The probe stays green and runnable at every commit — it is the standing
   diagnostic instrument for the critic and the owner.
 
-## 12. Critic-attack surface (pre-analysis — attack these hardest)
+## 12. Critic-attack surface (pre-analysis + round-1 verdicts)
 
 1. **Order-independence / seamless borders of carver walks.** The 3×3-region
    envelope + `MAX_WALK_STEPS = 200` bound is an argument, not a proof. The
@@ -661,28 +987,87 @@ plus seed 42 and 987654 cross-checks; constants tuned to hit them:
    different positions ever compute different walk states for the same world
    cell? Demand the order-independence sweep + cave-level border-pair test as
    the acceptance, not the prose.
+   **Round 1 verdict: LANDED.** The draft's cap semantics were ambiguous
+   (per-walk vs per-system); per-walk budgets with recursion can exceed the
+   256-block envelope margin. §3.1 now pins system-cap-200 / ≤1 block per
+   step per coordinate / one branch level (reach ≤ 200 < 256 → envelope
+   exact), and §8 S2 makes the test pair a HARD acceptance criterion. Also
+   found + fixed: the S3 entrance pass was order-dependent as written ("no
+   opening yet" + radius-1 clears) — §3.3 is now a two-phase pure function.
 2. **Cost estimate (+10–20 ms/chunk).** 288 walks × ~130 steps × spheroid is
    an estimate; the critic should demand the S2 measurement gate before any
    downstream slice, and check the generation worker budget headroom claim
    (16.6 ms today, 110 budget).
+   **Round 1 verdict: ARITHMETIC CORRECTED, GATE REAL.** The "~130 avg steps"
+   figure is inconsistent with the pinned parameters (branch demand ≈ 528
+   steps/system → the 200 cap binds; effective ≈ 200/system → ≤57.6k steps/
+   chunk → +10–20 ms holds under the system-cap reading, §6.1). Worker
+   headroom is not the binding constraint; the mesher is. The S2 measure-
+   before-proceeding gate stands, with a > ~40 ms trigger.
 3. **Porosity/connectivity targets vs mesher budget.** More carving = more
    faces; the mesher is at ~98–106/110. The critic should check the targets
    are jointly achievable (connectivity ≥15% reachability without blowing the
    mesher), and that the fallback ladder is real, not aspirational.
+   **Round 1 verdict: NOT PROVEN — hardened.** Porosity lands ~5.5–6% at
+   defaults (inside 4–8%, thin headroom); pockets ≤5% is the hard target
+   (~14.9k comps per window vs ~32 systems per region) — §7.2 now pins a
+   priority order, a tuning procedure, and a pocket escalation rule so an
+   unreachable target becomes an itemized owner note, not a stall or a silent
+   relax. The ladder was mis-ordered (density before the budget-neutral span
+   scan) and its rung 2 was unsliced — now reordered and scoped as S4a;
+   mesher measurement moved forward to S3 (ignored benchmarks don't gate
+   `cargo test`). Corridor surface/volume ratio makes face growth structural.
 4. **Shallow-band non-regression.** The owner's failure mode is "dug and found
    nothing". The ≥14%-within-depth-8 gate protects it — the critic should
    verify the worm model actually places caves shallow (start depths 6–20 +
    cavern noise are deep-weighted today: 80.3% of owner-window cave cells are
    >40 below surface, 54.8% at 81+).
+   **Round 1 verdict: GATE WAS TOO WEAK — raised.** ≥14% silently permits a
+   17% relative drop from the measured 16.9% — the owner's exact failure mode.
+   §7.2 now gates ≥16% (non-regression) with an itemized-concession escape
+   hatch (F11) if measurement shows it unreachable at sealed-S2. Depth-8 cells
+   alone don't serve a 4-block dig (owner dug 0–4 blocks): the owner-facing
+   guarantee is the VISIBLE entrance band, which S3 gates two-sided.
 5. **Entrance frequency realism.** Walk-breach density is emergent and could
    overshoot (everywhere open) or undershoot (sealed again); the probe must
    measure, and the two-sided band (≥1/region, ≤1/64 columns) must be
    achievable by the knobs.
+   **Round 1 verdict: REFUTED AS WRITTEN — mechanism replaced.** Breaching
+   every column with a cave within depth 6 opens ~12–16% of columns ≈ 1 per
+   6–8 columns — 8–10× over the ≤1/64 cap, unreachable by any value of the
+   draft's knobs. §3.3 now has one deterministic entrance pass with explicit
+   spatial thinning (`ENTRANCE_MIN_SPACING`, default 6 → kept density
+   ≈ 1/(2T+1)² ≈ 0.6–0.9%, safely under the cap; the cap side is the binding
+   one and the probe is the arbiter); the probe fails loudly on both sides.
 6. **Owner-save edit replay.** `real_terrain_pocket_lands_on_floor` and the
    shaft edits replay onto NEW terrain — the critic should check the pocket
    scenario still holds (floor solid, no clamp-to-surface) on the owner seed.
+   **Round 1 verdict: SCENARIO HOLDS ONLY AS A RULE, NOT A FACT.** The draft
+   assumed the pocket "finally connects" (case b); cases (a) intact floor and
+   (c) floor-edge eaten are equally legitimate and pinned in §4.6. The test
+   hard-codes OLD-terrain walk facts (step x=714 top 38, spruce 705/707,
+   floor 37); S3 must re-run it and rewrite assertions to the new contract if
+   a legitimate cave interaction breaks them — never delete, never weaken
+   never-embedded. Terrain heights themselves are unchanged by this design.
 7. **Scope creep.** Ravines (S5) are the one NEW feature; the critic should
    hold the line that S2–S4 are integration/character fixes, not new systems.
+   **Round 1 verdict: HELD, with one addition.** S4a is a perf-only slice
+   (voxel-identical, proven by voxel-compare) — it adds no world content, so
+   it does not breach the line. Ravine acceptance was also internally broken
+   ("≥1 per sampled 8×8 region" at 25%/region fails ~75% of regions) — fixed
+   to a rate band in §8 S5, and the rarity/viewing-window math itemized for
+   the owner (at 25% per 512×512 blocks the owner's window holds a ravine
+   ~3.5% of the time).
+
+**Beyond the pre-list (round 1 additions):** golden-hash re-baseline was
+scheduled at S6 but S2 breaks the guard first (S2 tree-green would fail) —
+moved to S2 (§7.5); the probe's crust-bound cave-cell definition silently
+under-counts post-S3 — dual definition pinned (S1/§7.3); the Simplicity pillar
+had no scenario (QA.md M4(c) needs one per pillar) — added (§7.4); per-biome
+density multipliers were owner-tunable but never itemized (F11) — added to S2
+criteria; the 1-in-15 density tag was overstated — corrected (§1.5/§2); the
+crust-rule "any surface" claim was imprecise (own-column bound; cliff exposure
+measured 0) — corrected (§1.2).
 
 ## 13. Change log
 
@@ -690,3 +1075,51 @@ plus seed 42 and 987654 cross-checks; constants tuned to hit them:
   2644525440 (owner window), 42, 987654 via the adopted cave_probe. No
   implementation code exists; this doc precedes all cave code (F8). Critic
   round (M6) pending before executor start — §12 lists the attack surface.
+- 2026-12-08 (critic round 1): independent re-verification + attack pass
+  (M6). Verification: re-ran cave_probe on all three windows — every §1 figure
+  reproduced exactly (8.25%/465,236; 14,881 comps; 18.3% pockets; 0.00%
+  sky-reach; 0 entrances; shaft box 0 cave cells, nearest 15.4 blocks; seed 42
+  19,155/49.7%; seed 987654 11,248/58.7%; gen cost 215–223 ms/9 chunks within
+  run variance). Tag audit vs research 05: carver mechanism VERIFIED-BETA is
+  honest (multi-source); 85–112 steps = documented-modern/reconstruction-beta;
+  ~1-in-15 density is single-source [9] — tag corrected. Named corrections:
+  (1) §3.1 carver step-budget pinned (system cap 200, ≤1 block/step/coord,
+  one branch level) — the draft's ambiguous cap reading can exceed the
+  256-block envelope margin; envelope now provably exact and S2 acceptance is
+  the test pair (order-independence sweep + cave-level border-pair), not prose;
+  (2) §3.3 entrance mechanism REPLACED — the draft breached every shallow-cave
+  column (~12–16% of columns) overshooting the ≤1/64 cap 8–10× and was
+  order-dependent; now one two-phase pure entrance pass with `ENTRANCE_MIN_SPACING`
+  thinning (band reachable, two-sided loud probe assertion);
+  (3) §6.1 cost arithmetic corrected (~130 avg steps inconsistent with the
+  cap-binding parameters; ≤57.6k steps/chunk; still UNMEASURED → S2 gate
+  stands with a ~40 ms trigger);
+  (4) §6.2/§4.5 fallback ladder reordered (budget-neutral mesher span scan
+  first, scoped as contingency slice S4a; density reduction second — it trades
+  §7.2 targets; owner-signed budget third) and mesher measurement moved to S3
+  (ignored benchmarks don't gate `cargo test`);
+  (5) §7.2 shallow gate raised 14% → 16% non-regression (the draft silently
+  permitted a 17% drop in dig-findability, the owner's failure mode) with an
+  itemized-concession escape; joint-achievability not proven — priority order,
+  tuning procedure, and pocket escalation rule pinned;
+  (6) §7.5 golden re-baseline moved S6 → S2 (S2 would otherwise fail its own
+  tree-green on the dry guard) with DECISIONS entry + guard-comment reword;
+  every later generation slice re-checks the guard;
+  (7) §4.6 pocket-replay cases (a)/(b)/(c) pinned + `real_terrain_pocket_lands_on_floor`
+  disposition rule (rewrite-to-new-contract, never delete/weaken);
+  (8) probe/S1 hardening pinned: dual cave-cell definition (crust-bound vs
+  y≤height — post-S3 under-count otherwise), baseline artifact path
+  `docs/design/cave-baselines/`, two-sided entrance assertion, nearest-cave
+  report;
+  (9) QA floor gaps closed: Simplicity pillar scenario added (§7.4 — PRODUCT
+  has four pillars, draft covered three); seam-kind note (no new draw code →
+  world-data/light/mesh-vertex seams are the countable kind); S5 ravine
+  acceptance fixed from unreachable "≥1 per region" to a rate band + rarity/
+  viewing-window math itemized + gate mechanism (chance→0, DECISIONS entry
+  either way); per-biome density multipliers itemized for playtest (F11);
+  (10) precision fixes: crust rule bounds own-column surface only (cliff
+  exposure geometrically possible, measured 0); biome density conversion made
+  deterministic (count-based, not keep-roll — mountains 1.5× needs >1);
+  §3.4 generation order gains the entrance_pass stage. Round 2 must re-check
+  this revision's new claims (thinning arithmetic, pocket priority ordering,
+  S2 hard gates) before the executor starts.
