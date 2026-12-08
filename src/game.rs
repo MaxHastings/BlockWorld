@@ -616,6 +616,35 @@ mod tests {
         assert_eq!(normal, Vec3::new(0.0, 0.0, 1.0));
     }
 
+    // --- Placement against the corrected face (Step 6.2) ---
+
+    #[test]
+    fn side_hit_places_in_the_adjacent_cell_not_the_hit_cell() {
+        let mut game = raycast_scene();
+        game.position = Vec3::new(35.5, 30.5, 32.5);
+        game.yaw = -90.0; // forward = -x
+        game.pitch = 0.0;
+        let (block_pos, normal) = game.raycast(5.0).expect("ray should hit the block");
+
+        // Mirror main.rs exactly: target = hit + normal, guarded by can_place_at.
+        let bx = (block_pos.x + normal.x) as i32;
+        let by = (block_pos.y + normal.y) as i32;
+        let bz = (block_pos.z + normal.z) as i32;
+        assert_ne!(
+            Vec3::new(bx as f32, by as f32, bz as f32),
+            block_pos,
+            "placement must never target the hit cell"
+        );
+        assert!(game.can_place_at(bx, by, bz), "the adjacent air cell is placeable");
+        game.terrain.set_voxel(bx, by, bz, Material::Stone as u8);
+
+        // The adjacent cell now holds the block; the hit cell and the cell
+        // behind it are untouched.
+        assert_eq!(game.terrain.voxel_at(bx, by, bz), Material::Stone as u8);
+        assert_eq!(game.terrain.voxel_at(32, 30, 32), Material::Stone as u8);
+        assert_eq!(game.terrain.voxel_at(31, 30, 32), voxels::AIR);
+    }
+
     // --- Walking-physics floor scenarios (consolidation Step 3.1 / finding N1) ---
 
     /// A game whose chunk (0, 0) is generated then cleared to air, so tests can
