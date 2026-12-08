@@ -4,6 +4,10 @@ use super::light::PLANT_LIGHT;
 use super::map::{Column, Ground};
 use super::material::Material;
 
+/// One mesh vertex: 44 bytes. The dead `block_x/y/z` fields (12 bytes, 21% of
+/// the old 56-byte stride) were never read by any shader or code and are removed
+/// (master plan Step 3). The vertex attribute locations 0-5 map to the six
+/// fields below; `vertex_layout()` derives the stride from `size_of::<Vertex>()`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct Vertex {
@@ -13,9 +17,6 @@ pub struct Vertex {
     pub material: u32,
     pub light: u32,
     pub ao: f32,
-    pub block_x: i32,
-    pub block_y: i32,
-    pub block_z: i32,
 }
 
 impl Vertex {
@@ -34,9 +35,6 @@ impl Vertex {
             material,
             light,
             ao,
-            block_x: 0,
-            block_y: 0,
-            block_z: 0,
         }
     }
 }
