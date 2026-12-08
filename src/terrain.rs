@@ -402,6 +402,62 @@ mod tests {
         assert!(plains > 0 && forest > 0 && taiga > 0 && desert > 0 && mountains > 0);
     }
 
+    /// FNV-1a 64 over a chunk's raw voxel bytes — the consolidation golden hash.
+    fn fnv1a_64(bytes: &[u8]) -> u64 {
+        let mut hash: u64 = 0xcbf29ce484222325;
+        for &byte in bytes {
+            hash ^= byte as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash
+    }
+
+    /// Golden chunk-hash guards for the consolidation refactor (Steps 2–7).
+    ///
+    /// Dry chunks (0, 1) and (1, 1) sit fully above sea level (seed-42 minimum
+    /// column heights 78 and 111), so no consolidation surface rule touches
+    /// them: their hashes MUST stay identical through Steps 2–7. Any drift here
+    /// is a generation regression and the executor must stop and investigate.
+    ///
+    /// Ocean chunks (-3, 3) and (-2, 3) contain submerged columns and WILL
+    /// change in Step 2.1 (sandy ocean floors). That is the documented
+    /// intentional delta, so their pre-change hashes are recorded here for the
+    /// change log but are deliberately NOT asserted as invariants.
+    #[test]
+    fn golden_chunk_hashes_guard_consolidation() {
+        let mut terrain = Terrain::with_seed(42);
+
+        // Dry guards: strict, must not drift through Steps 2–7.
+        let dry = [
+            ((0, 1), 0x1efcdb3b90ab489bu64),
+            ((1, 1), 0x2348c4b0929c2357u64),
+        ];
+        for &((cx, cz), expected) in &dry {
+            terrain.chunk_voxels(cx, cz);
+            let voxels = terrain.get_voxels(cx, cz).unwrap();
+            let hash = fnv1a_64(voxels.as_bytes());
+            assert_eq!(
+                hash, expected,
+                "dry chunk ({cx}, {cz}) drifted — generation regression"
+            );
+        }
+
+        // Ocean deltas: recorded for the change log, not asserted (Step 2.1
+        // changes them intentionally). Print so the executor can record drift.
+        let ocean = [
+            ((-3, 3), 0x65baf742ef3e1cc6u64), // EXPECTED CHANGE in Step 2.1
+            ((-2, 3), 0x518fe37010aa6166u64), // EXPECTED CHANGE in Step 2.1
+        ];
+        for &((cx, cz), recorded) in &ocean {
+            terrain.chunk_voxels(cx, cz);
+            let voxels = terrain.get_voxels(cx, cz).unwrap();
+            println!(
+                "ocean chunk ({cx}, {cz}) hash {:#018x} (recorded {recorded:#018x}; Step 2.1 will change it)",
+                fnv1a_64(voxels.as_bytes())
+            );
+        }
+    }
+
     #[test]
     fn trees_are_breakable_voxels() {
         let mut terrain = Terrain::with_seed(42);
