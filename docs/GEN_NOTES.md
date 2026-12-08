@@ -1,0 +1,174 @@
+# GEN_NOTES — generation parameters for the "Beta 1.7.3-feel" world
+
+Status: APPROVED (delegated Dec 2026; `[proposed]` items tuned per phase, recorded
+in the change log)
+Date: Dec 2026
+Sources: codebase audit (`docs/research/03-codebase-audit.md`), web research Dec 2026
+(minecraft.wiki, minecraftmaps.com ore-distribution, gamedev.stackexchange, r/gamedev,
+Caveworm repo, crates.io API), prior project knowledge.
+Confidence tags: **[documented]** cited public source · **[community]** fan consensus/
+reconstruction, verify before implementing · **[proposed]** our tunable suggestion ·
+**[estimate]** from the audit, measure before trusting.
+
+Legal: re-implement documented mechanics only; no Mojang code or assets.
+
+## 1. World constants and sea level
+
+- Grid: 64×64 chunks, Y −128..176 (`WORLD_FLOOR=-128`, `WORLD_HEIGHT=304`).
+- Beta-era sea level: ~Y 64 in the 0–255 world **[community]**. Ours will be retuned:
+  constraint = ~20–30% ocean area, land median well above water.
+  Initial candidate: `SEA_LEVEL ≈ 16..32` with base heights retuned so the land median
+  sits ~50–70 above it **[proposed — tune in Phase 3, measure with material_map]**.
+- Current elevations span −119..158; deep valleys become lakes/oceans once flooded —
+  desirable, but distribution must be retuned (Phase 3) **[documented: ROADMAP Phase 3]**.
+
+## 2. Biomes
+
+Beta-era biome set per community reconstructions **[community — verify in Phase 2 design]**:
+Ocean, Plains, Desert, Mountains, Forest, Taiga, Swampland, River, Jungle, Mushroom
+Fields, plus snow variants. Core set we implement first **[proposed]**:
+
+| Biome | Surface | Subsurface | Trees | Notes |
+| --- | --- | --- | --- | --- |
+| Ocean | sand / gravel patches | sand→stone | none | floor varies with depth |
+| Plains | grass | dirt (3) | sparse oak | gentle relief |
+| Forest | grass | dirt (3) | dense oak + some birch | |
+| Taiga | grass | dirt (2) | spruce-dominant | existing spruce rules |
+| Desert | sand | sandstone (3–4) | cacti (optional) | no grass/plants |
+| Mountains | stone on steep slopes, snow above snowline | stone | sparse spruce | reuses existing rockline/snowline logic |
+| Beach (derived) | sand | sand | none | band near sea level |
+| River/lake (derived) | — | — | — | water-fill feature, not a placement biome |
+
+Placement: temperature + humidity noise → biome ID thresholds, plus a continentality
+term. We already generate `(moisture, temperature)` in `surface_variation`
+(`src/terrain.rs`) — the biome map is a cheap extension of existing noise, faithful to
+the beta-era spirit (temperature/humidity-driven) and to modern MC's parameter system
+**[proposed]**. Determinism via existing seeded noise + `detail_hash`.
+
+**Feel-target decision (Dec 2026, DECISIONS.md #10):** the verified literal 1.7.3 set
+(Rainforest, Seasonal Forest, Forest, Swampland, Savanna, Shrubland, Taiga, Desert,
+Plains, Tundra — `docs/research/05-beta-verification.md`) is NOT what we implement.
+We target the post-1.8 classic feel people remember: the table above. Tree rules
+(birch in Forest, spruce in Taiga) are confirmed by the verification report.
+
+## 3. Terrain shape
+
+Keep the existing 4-octave Perlin `shape_at` as the base (its look is liked), add
+per-biome amplitude/offset modifiers: plains flatter, mountains taller, ocean floors
+deeper **[proposed]**. This supersedes the old "terrain look identical" constraint
+(ROADMAP Phase 2b).
+
+## 4. Water behavior
+
+- Static source bodies only (open question #3 in PRODUCT.md) **[proposed]**.
+- Fill rule: after cave carving, fill AIR below `SEA_LEVEL` per column (simple rule
+  first; flooded coastal caves are acceptable and MC-like; "ocean-connected only"
+  flood-fill is a later refinement if it looks wrong) **[proposed]**.
+- Water surface face slightly lowered (top at y+0.9) like MC **[proposed]**.
+- Rendering: translucent pass, blends, no depth-write, excluded from shadow pass
+  (audit §2) **[documented: audit]**.
+
+## 5. Caves
+
+- Community consensus: Minecraft caves are scaled 3D Perlin-noise carving ("cheese"
+  caves; large cheese caves documented since pre-Classic on minecraft.wiki); tunnel/
+  worm variants exist in clone implementations (Caveworm: simplex worms; CIS 460:
+  Perlin-worm walks) **[community + documented sources]**.
+- Our approach **[proposed]**: two systems carved in `generate_chunk` post-pass:
+  1. Caverns: 3D simplex noise, carve where noise > threshold T1.
+  2. Tunnels: second 3D noise band (|noise2| < T2); worm walks deferred.
+- Constraints: carve only below `column height − 3` (keep surface crust); stop at
+  bedrock; target ~5–8% underground porosity; thresholds tuned in Phase 4 playtest.
+- Note (verification, DECISIONS.md #10): literal 1.7.3 caves were carver/worm
+  random-walk tunnels; noise "cheese" caves are a 1.17+ feature. We keep noise
+  carving because it is per-chunk deterministic and fits the worker pipeline; the
+  feel target is classic-post-1.8.
+- Cost: +20–50 ms/chunk carving, +15–40% faces in carved regions **[estimate: audit]**.
+  Mitigation: mesher currently scans all 304 y-layers per column — precompute per-column
+  solid spans and scan only those (big win independent of caves) **[proposed, audit §5]**.
+
+## 6. Ores
+
+Documented pre-1.18 distribution (0–255 world, minecraftmaps.com "Ore Distribution by
+Version") **[documented]**: "diamond and redstone in Y 1–15, lapis around Y 14, gold
+below Y 32, iron below Y 64, coal everywhere below Y 128." Beta-era veins were random
+per-chunk blobs **[community]**.
+
+Our mapping to Y −128..176 (bedrock at −128), relative to `SEA_LEVEL ≈ 24` **[proposed —
+tune in Phase 5 playtest]**:
+
+| Ore | Band (Y) | Blobs/chunk | Blob size |
+| --- | --- | --- | --- |
+| Coal | −128 .. SEA+24 | 8–14 | 6–20 |
+| Iron | −128 .. SEA | 5–9 | 4–12 |
+| Gold | −128 .. SEA−24 | 2–5 | 3–8 |
+| Lapis | −128 .. SEA−48 (peak ~−112) | 1–4 | 2–8 |
+| Diamond | −128 .. −112 (just above bedrock) | 1–4 | 2–8 |
+
+Replace stone/andesite only; allow air-exposed veins (visible ore = rewarding, beta-like).
+Redstone omitted (no redstone mechanics in scope).
+
+## 7. Bedrock
+
+`WORLD_FLOOR` layer becomes a real `Bedrock` material, currently forced stone
+(audit §1) **[proposed]**. Breakable: open question #5 in PRODUCT.md. Optional MC-style
+noise fringe 0–3 layers above the floor **[proposed]**.
+
+## 8. Lighting
+
+- Algorithm (standard voxel approach, MC-like): skylight = vertical columns at level 15
+  through air, horizontal BFS falloff; block light = torches at 14, BFS decay 1.
+  **[knowledge — standard technique]**
+- Storage: two u8 layers would triple chunk memory (~89 MiB main / ~175 MiB worker,
+  audit §4) **[estimate: audit]** → recommend MC-style nibble packing (sky 4 bits +
+  block 4 bits per voxel, +1.19 MiB/chunk) **[proposed — ADR #1 candidate]**.
+- Vertex attribute: `Vertex` has 12 unbound trailing bytes today (audit §2) — a free
+  slot for light/AO data **[documented: audit]**.
+- Worker transport gap: `BuildRequest` carries only voxel edits; light edits (digging,
+  torches) need recompute-after-replay or light-in-request semantics — largest
+  architectural change (audit risk #1) **[documented: audit]**.
+- Night: skylight levels should dim with the day/night cycle — design decision in
+  Phase 4 **[proposed]**.
+
+## 9. Ecosystem recommendations
+
+| Choice | Recommendation | Evidence |
+| --- | --- | --- |
+| Audio backend | **kira** 0.12.6 (native voice mixing, game-oriented); fallback rodio 0.23.0 | both released Oct 2026, actively maintained, MIT/Apache, cpal-based **[documented: crates.io API]** |
+| SFX sources | procedural synthesis (zzfx-style) or CC0 packs — never MC assets | avoids asset licensing entirely **[proposed]** |
+| Ambient occlusion | per-vertex AO from 3-neighbor corner sampling (side1/side2/corner → 0–3 occlusion), computed in `emit_face` using the 5-chunk window already held by the mesher | standard voxel technique; boundary-safe given existing neighbor access **[knowledge + audit §2]** |
+| Textures | generate our own 16×16 set (procedural noise for stone/dirt/sand; hand-tuned grass/ore/log/leaves) — CC0 by authorship; vet CC0 packs on OpenGameArt/itch.io as alternates | legal rule in TECHNICAL.md; existing `res/blocks/` textures flagged for replacement |
+| 3D noise | `noise` crate 0.9: Simplex/OpenSimplex 3D with manual octave accumulation (same pattern as existing `shape_at`); Perlin acceptable for caves (community says MC-era used Perlin-like noise) | dependency already present **[knowledge + community]** |
+
+## 10. Implementation constraints (from audit)
+
+See `docs/research/03-codebase-audit.md` for the full memo. Top items:
+1. Block registry is the critical path — material matches are hardcoded in ≥3 places
+   plus shader-generated material properties (audit risk #3).
+2. `is_solid` treats any non-AIR as solid opaque — water/plant voxels require auditing
+   every predicate (physics, collision, raycast, culling) (audit risk #4).
+3. Worker budget (~69 ms/chunk today, ~80 ms boundary hitch) may not survive caves —
+   mesher scan optimization may be a prerequisite (audit risk #2).
+4. Collision is column-based, not 3D AABB — cave overhangs aren't collidable today
+   (audit §7); decide in Phase 4 whether true AABB is in scope.
+5. Persistence hooks already exist (`set_voxel` record + replay paths + viewpoint.rs
+   format template); missing: save-on-quit hook, load-before-first-generation ordering,
+   bounded edits map (audit §6).
+6. Trees/plants are mesh-time overlays, not voxels — Phase 2b moves them into
+   generation as breakable voxels (audit §1).
+
+## 11. Verification plan
+
+- Phase 2 design: cross-check biome placement rules against fan reverse-engineering
+  write-ups (raise **[community]** items to documented where possible).
+- Every **[proposed]** parameter gets playtest tuning in its phase; chosen values are
+  recorded here via the change log.
+- Sea level / ocean fraction / ore density verified with the `material_map` example
+  and `--profile` during Phases 3–5.
+
+## Change log
+
+- Dec 2026: initial synthesis (Phase 0 spike; three web-research sub-agents were
+  cancelled — research absorbed by the orchestrator via direct web search).
+- Dec 2026: beta-verification findings folded in (DECISIONS.md #10): feel target is
+  post-1.8 classic, not literal 1.7.3; cave style kept as noise carving by decision.

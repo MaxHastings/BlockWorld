@@ -1,0 +1,41 @@
+# Decisions
+
+Status: APPROVED — orchestrator defaults, Dec 2026. The product owner delegated
+execution ("continue until the north star is complete to playtest"); every item
+below is recorded here and can be vetoed at any time.
+
+## Product open questions (from PRODUCT.md)
+
+1. **Target era:** Beta 1.7.3 feel (ROADMAP default).
+2. **Breaking:** keep instant creative-style breaking. Mining times deferred.
+3. **Water:** static source bodies only. Flow simulation out of scope.
+4. **Audio:** deferred until after the north star (kira already selected when added).
+5. **Bedrock:** unbreakable floor layer at `WORLD_FLOOR`.
+6. **Mobs:** out of scope.
+7. **Persistence:** per-chunk edit log (not full voxel snapshots); save-on-quit,
+   load before first chunk generation.
+8. **Platforms:** macOS primary; Windows parity maintained through wgpu.
+9. **Single-player:** confirmed.
+
+## Additional decisions made during execution
+
+10. **Feel target: post-1.8 classic, not literal Beta 1.7.3.** Verification
+    (`docs/research/05-beta-verification.md`) shows literal 1.7.3 differed: a
+    different biome set (Rainforest, Seasonal Forest, Savanna, Shrubland, Tundra,
+    …; no Ocean/River/Mountain biomes), carver/worm-tunnel caves (noise "cheese"
+    caves are a 1.17+ feature), and no ravines. We target the classic feel people
+    actually remember (post-Adventure-Update, pre-Caves-&-Cliffs): the biome set
+    and cave style in GEN_NOTES map cleanly onto our deterministic per-chunk noise
+    pipeline. Sea level Y 64 confirmed for beta (63 post-1.8); ours is retuned
+    anyway. Birch-in-Forest / spruce-in-Taiga tree rules confirmed. Andesite stays
+    (beta never had it, but it is a standing project feature).
+
+## Execution defaults
+
+- Design docs are self-approved by the orchestrator under delegation; the product
+  owner reviews artifacts afterwards. Milestone playtests remain the product
+  owner's; interim gates are automated (build/test/perf per `docs/QA.md`).
+- Sub-agents fan out only for isolated class-R/I work; all coupled (class-S) code
+  is owned by the orchestrator per `docs/PROCESS.md`.
+- Bug tracking: GitHub Issues not assumed; bugs found in playtests are fixed in
+  the current slice or logged here.

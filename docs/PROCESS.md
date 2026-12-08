@@ -1,0 +1,122 @@
+# Engineering process
+
+How work moves from idea to merged, playtested code in this repo.
+Companion docs: `ROADMAP.md` (the phase plan), `docs/` (the artifact set).
+
+## Roles
+
+- **Product owner (you):** defines what "feels right", reviews and approves every
+  requirements/design doc, performs the final playtest gate.
+- **Engineer (assistant):** writes requirements drafts, designs, code, tests, and
+  QA checklists; never starts a phase's implementation before its design doc is
+  approved.
+
+## Artifact map
+
+| Stage | Artifact | Gate |
+| --- | --- | --- |
+| Product requirements | `docs/PRODUCT.md` | approved by product owner |
+| Coding/technical requirements | `docs/TECHNICAL.md` | approved by product owner |
+| Architecture | `docs/ARCHITECTURE.md` + ADRs | approved; updated whenever a phase changes it |
+| Design (per phase/feature) | `docs/design/phase-N-*.md` | approved before any code |
+| Implementation | slices on a branch → PR | per-slice DoD below |
+| QA | `docs/QA.md` gates + phase playtest checklist | playtest by product owner |
+
+`ROADMAP.md` phases are the units of work. Stages 1–3 (product, technical,
+architecture) are established once up front and revisited only when scope changes.
+Stages 4–6 repeat for every phase.
+
+## Pipeline per phase
+
+1. **Requirements check** — confirm `PRODUCT.md` / `TECHNICAL.md` still cover the
+   phase; if scope grew, amend them first (revision note appended, not silent edit).
+2. **Architecture check** — does the phase change module boundaries, data formats,
+   or rendering pipeline? If yes: update `ARCHITECTURE.md` and write an ADR for
+   each hard-to-reverse decision, get approval. If no: proceed.
+3. **Design** — write `docs/design/phase-N-*.md` from `docs/design/TEMPLATE.md`,
+   including the slice breakdown and test plan. Product owner reviews → status
+   `APPROVED`. No production code before this (time-boxed research spikes are the
+   only exception; spikes produce notes, not shippable code).
+4. **Implementation** — build the approved slices in order. Each slice leaves the
+   game building, tested, and playable. One branch per phase (or per slice for
+   large phases), one PR at phase end with a summary referencing the design doc.
+5. **QA** — automated gates (see `docs/QA.md`), perf numbers recorded in the design
+   doc, phase playtest checklist executed by the product owner. Bugs fixed or
+   tracked before merge.
+6. **Close** — update ROADMAP checkboxes, ARCHITECTURE.md if changed, milestone tag
+   optional (e.g. `v0.2-biomes`). Merge.
+
+## Orchestration: parallel work with sub-agents
+
+The main session is the orchestrator and integrator: it owns the docs, the
+critical path, and every merge into coupled code. Sub-agents are disposable
+specialists spawned per task; each starts with fresh context, so every brief
+must be self-contained.
+
+### Task classes
+
+Classify every task when writing a phase design doc:
+
+| Class | Meaning | Parallelism |
+| --- | --- | --- |
+| R | Research/spike (web, codebase audit) — produces notes, not code | fan out freely |
+| I | Independent build (new modules in new dirs, test harnesses, tooling, docs) | parallel, with isolation |
+| S | Coupled build (terrain, mesher, renderer, player physics) | serial, single owner |
+| H | Human gate (playtest, approval) | never delegated |
+
+Most feature work in this repo is class S; parallelism pays off on R and I.
+
+### Per-phase parallelization plan
+
+Every design doc includes a Parallelization section:
+
+1. Decompose the phase into tasks
+2. Classify each task R / I / S / H
+3. Build the dependency graph; identify the critical path (the serial S-chain)
+4. Fan out R/I tasks as concurrent briefs; S tasks stay with the orchestrator
+5. Fan in: the orchestrator integrates in dependency order, runs the QA gates,
+   and folds findings back into the design doc
+
+### Brief requirements
+
+Each sub-agent brief states: project context, task, output artifact (file path
+or "return in final message"), definition of done, report format (what was done /
+how verified / risks / follow-ups), and an explicit no-code rule for research
+tasks.
+
+### Isolation and limits
+
+- No two concurrent agents edit the same file. Parallel coding agents work in
+  their own worktree or on disjoint file sets; read-only agents (research,
+  audits) need no isolation.
+- WIP limit: 2–3 concurrent coding agents. Research fan-outs may exceed this
+  since they produce notes, not merges.
+- Integration bandwidth is the bottleneck: the orchestrator reviews and merges
+  everything; the product owner playtests everything.
+- Sub-agents cannot playtest or approve — those are H tasks.
+
+## Definition of done (per slice, and per phase)
+
+- `cargo build --release` with zero warnings from our crates
+- `cargo test --release` all green
+- perf measured against the budgets in `TECHNICAL.md`, numbers recorded
+- a real playtest by the product owner (no phase or slice is "done" from the
+  terminal alone)
+- docs updated to match reality
+
+## Doc conventions
+
+- Every doc starts with `Status: DRAFT | IN REVIEW | APPROVED | SUPERSEDED`.
+- Approved docs change only via an appended `## Change log` entry (date, what, why).
+- ADRs (`docs/adr/NNNN-title.md`) capture context → decision → consequences for
+  decisions that are expensive to undo (data formats, storage layout, rendering
+  pipeline structure). The ADR index lives in `ARCHITECTURE.md`.
+
+## Nothing-missed coverage rules
+
+- Every ROADMAP phase maps to exactly one approved design doc.
+- Every design doc maps to explicit slices, and every slice maps to tests plus at
+  least one playtest item.
+- Every irreversible decision maps to an ADR.
+- If chat produces a decision, it gets written into the owning doc — chat is not a
+  source of truth.
