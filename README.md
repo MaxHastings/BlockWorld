@@ -39,7 +39,7 @@ The same commands work on macOS and Windows. The first build downloads dependenc
 | P | Pause or resume the sun and shadow movement |
 | Escape | Close the game |
 
-Flight is the default. Walking adds gravity, jumping, and collision with the voxel terrain. Terrain below sea level floods into oceans and lakes with sandy beaches — walk into shallows or hold Space to swim, with a blue-tinted view underwater. Trees are breakable voxel blocks placed per biome (oak, birch, spruce); ground plants are still unbreakable scenery overlays. Viewpoint files store camera and scene settings.
+Flight is the default. Walking adds gravity, jumping, and collision with the voxel terrain. Terrain below sea level floods into oceans and lakes with sandy beaches — walk into shallows or hold Space to swim, with a blue-tinted view underwater. Trees are breakable voxel blocks placed per biome (oak, birch, spruce); ground plants are still unbreakable scenery overlays. Water is static and player-placeable, but placed water cannot be broken yet — look-through rays pass over liquids (see `docs/DECISIONS.md` #16). Viewpoint files store camera and scene settings.
 
 ## Project layout
 

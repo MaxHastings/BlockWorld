@@ -80,3 +80,13 @@ below is recorded here and can be vetoed at any time.
     the shore (consolidation finding N2). A 4+ block cliff beside deep water stays
     unclimbable. The swim constants themselves (gravity, velocity, sink speed) are
     unchanged.
+
+16. **Placed water cannot be removed (documented limitation).** Water placed
+    from the hotbar is permanent: raycasts pass through liquids, so a water
+    block cannot be targeted or broken (consolidation finding N10). Phase 1
+    documented "breaking water not supported yet" when water was not
+    player-placeable; water is now placeable, so the limitation is
+    user-visible. Implementing water-breaking would change raycast/placement
+    semantics and is an owner call — the default is to document only (Step
+    7.2); if the owner wants it later it becomes a follow-up phase. Flow
+    simulation stays out of scope (product question 3).
