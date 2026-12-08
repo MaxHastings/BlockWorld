@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use glam::Vec3;
 use winit::keyboard::KeyCode;
 
-use crate::terrain::{Terrain, CHUNK_SIZE};
+use crate::terrain::{voxels, Terrain, CHUNK_SIZE};
 
 pub mod highlight;
 pub use highlight::BlockHighlight;
@@ -302,6 +302,28 @@ impl Game {
     fn is_block_solid(&self, x: i32, y: i32, z: i32) -> bool {
         self.terrain.is_solid(x, y, z)
     }
+
+    /// Whether a block may be placed at this voxel position. Placement is
+    /// rejected when the target is the unbreakable bedrock floor or when the
+    /// cell intersects the player's occupied column (feet..head at the current
+    /// position, radius `PLAYER_RADIUS`), so placing can never overwrite
+    /// bedrock or entomb the player.
+    pub fn can_place_at(&self, x: i32, y: i32, z: i32) -> bool {
+        if voxels::is_bedrock(self.terrain.voxel_at(x, y, z)) {
+            return false;
+        }
+        let feet = self.position.y - EYE_HEIGHT;
+        let head = self.position.y;
+        let bx = x as f32;
+        let by = y as f32;
+        let bz = z as f32;
+        let overlaps_x =
+            self.position.x - PLAYER_RADIUS < bx + 1.0 && bx < self.position.x + PLAYER_RADIUS;
+        let overlaps_z =
+            self.position.z - PLAYER_RADIUS < bz + 1.0 && bz < self.position.z + PLAYER_RADIUS;
+        let overlaps_y = feet < by + 1.0 && by < head;
+        !(overlaps_x && overlaps_y && overlaps_z)
+    }
 }
 
 #[cfg(test)]
@@ -369,5 +391,38 @@ mod tests {
         // one (is_solid now falls back to the heightmap for ungenerated
         // chunks, so the edit store is the source of truth for edits).
         assert!(game.terrain.edits_near(0, 0, 1).is_empty());
+    }
+
+    // --- Placement guards (consolidation Step 1.3 / finding N5) ---
+
+    #[test]
+    fn placement_into_bedrock_is_rejected_and_leaves_the_voxel() {
+        let mut game = Game::with_seed(42);
+        game.terrain.chunk_voxels(0, 0);
+        let floor = voxels::WORLD_FLOOR;
+        assert_eq!(game.terrain.voxel_at(0, floor, 0), crate::terrain::material::Material::Bedrock as u8);
+        // Mirror main.rs: only place when can_place_at allows it.
+        if game.can_place_at(0, floor, 0) {
+            game.terrain.set_voxel(0, floor, 0, crate::terrain::material::Material::Stone as u8);
+        }
+        assert_eq!(game.terrain.voxel_at(0, floor, 0), crate::terrain::material::Material::Bedrock as u8);
+    }
+
+    #[test]
+    fn placement_into_the_own_column_is_rejected() {
+        let mut game = Game::with_seed(42);
+        game.position = Vec3::new(10.5, 50.0, 10.5);
+        let feet = game.position.y - EYE_HEIGHT;
+        let by = feet.floor() as i32;
+        assert!(!game.can_place_at(10, by, 10));
+    }
+
+    #[test]
+    fn placement_into_open_air_is_allowed() {
+        let mut game = Game::with_seed(42);
+        game.terrain.chunk_voxels(0, 0);
+        game.position = Vec3::new(10.5, 50.0, 10.5);
+        assert_eq!(game.terrain.voxel_at(40, 170, 40), voxels::AIR);
+        assert!(game.can_place_at(40, 170, 40));
     }
 }

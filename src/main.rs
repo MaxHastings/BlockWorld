@@ -218,10 +218,13 @@ fn run() -> Result<(), String> {
                                             let by = (block_pos.y + normal.y) as i32;
                                             let bz = (block_pos.z + normal.z) as i32;
 
-                                            // Place block with selected material
-                                            game.terrain.set_voxel(bx, by, bz, game.selected_material as u8);
+                                            // Skip bedrock targets and the player's own column
+                                            // so placement cannot overwrite the floor or entomb.
+                                            if game.can_place_at(bx, by, bz) {
+                                                game.terrain.set_voxel(bx, by, bz, game.selected_material as u8);
 
-                                            mark_edited_chunks(&mut renderer, bx, bz);
+                                                mark_edited_chunks(&mut renderer, bx, bz);
+                                            }
                                         }
                                     }
                                     _ => {}
