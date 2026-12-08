@@ -202,10 +202,15 @@ fn run() -> Result<(), String> {
                                             use crate::terrain::voxels::{AIR, is_bedrock};
                                             let current = game.terrain.voxel_at(bx, by, bz);
                                             if !is_bedrock(current) {
-                                                renderer.spawn_break_particles(
-                                                    bx, by, bz, current as u32,
-                                                );
                                                 game.terrain.set_voxel(bx, by, bz, AIR);
+                                                // Light the particles from the voxel light field at
+                                                // the break position: dark underground, full at the
+                                                // surface, lit near a torch (Step 5.1 / finding d).
+                                                let light =
+                                                    game.terrain.light_probe(bx, by, bz) as u32;
+                                                renderer.spawn_break_particles(
+                                                    bx, by, bz, current as u32, light,
+                                                );
 
                                                 mark_edited_chunks(&mut renderer, bx, bz);
                                             }

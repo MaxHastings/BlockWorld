@@ -248,6 +248,30 @@ impl Terrain {
         }
     }
 
+    /// Packed light (skylight high nibble, block light low nibble) at a world
+    /// position, computed over the mesher's plus-shaped five-chunk window
+    /// (consolidation Step 5.1). Break particles use this to take the real voxel
+    /// light field instead of full skylight. Falls back to a depth approximation
+    /// when a neighbor chunk is not generated.
+    pub fn light_probe(&self, wx: i32, wy: i32, wz: i32) -> u8 {
+        let (cx, cz) = (wx.div_euclid(CHUNK_SIZE), wz.div_euclid(CHUNK_SIZE));
+        let (Some(target), Some(north), Some(south), Some(west), Some(east)) = (
+            self.get_voxels(cx, cz),
+            self.get_voxels(cx, cz - 1),
+            self.get_voxels(cx, cz + 1),
+            self.get_voxels(cx - 1, cz),
+            self.get_voxels(cx + 1, cz),
+        ) else {
+            return if wy > self.height_at(wx, wz) {
+                light::FULL_SKY
+            } else {
+                0
+            };
+        };
+        let window = light::compute(target, north, south, west, east, cx, cz);
+        window.light_at(wx, wy, wz)
+    }
+
     /// Top walkable surface (first air Y above the highest solid block) for
     /// a block column. Returns None only if the column is entirely air.
     pub fn column_surface(&self, wx: i32, wz: i32) -> Option<i32> {
@@ -645,6 +669,87 @@ mod tests {
         println!(
             "ocean-floor check: {submerged_checked} submerged columns sandy; no GrassTop/Snow <= sea level"
         );
+    }
+
+    /// Helper: a terrain with the plus-shaped five-chunk window around chunk
+    /// (0, 0) generated and chunk (0, 0) cleared, so light_probe tests craft an
+    /// exact voxel scene (consolidation Step 5.1).
+    fn crafted_light_terrain() -> Terrain {
+        let mut terrain = Terrain::with_seed(42);
+        for &(cx, cz) in &[(0, 0), (0, -1), (0, 1), (-1, 0), (1, 0)] {
+            terrain.chunk_voxels(cx, cz);
+        }
+        let voxels = terrain.chunk_voxels(0, 0);
+        for x in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                for y in voxels::WORLD_FLOOR..voxels::WORLD_CEIL {
+                    voxels.set(x, y, z, voxels::AIR);
+                }
+            }
+        }
+        terrain
+    }
+
+    #[test]
+    fn light_probe_surface_bright_underground_dark() {
+        let mut terrain = crafted_light_terrain();
+        let voxels = terrain.chunk_voxels(0, 0);
+        for x in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                for y in voxels::WORLD_FLOOR..=0 {
+                    voxels.set(x, y, z, material::Material::Stone as u8);
+                }
+            }
+        }
+        // Open sky above the surface is full light; deep bedrock is dark.
+        assert_eq!(terrain.light_probe(32, 5, 32), light::FULL_SKY);
+        assert_eq!(terrain.light_probe(32, -50, 32), 0);
+    }
+
+    #[test]
+    fn light_probe_underwater_is_attenuated() {
+        let mut terrain = crafted_light_terrain();
+        let voxels = terrain.chunk_voxels(0, 0);
+        for x in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                for y in voxels::WORLD_FLOOR..=-20 {
+                    voxels.set(x, y, z, material::Material::Stone as u8);
+                }
+                for y in -19..=0 {
+                    voxels.set(x, y, z, material::Material::Water as u8);
+                }
+            }
+        }
+        let light = terrain.light_probe(32, 0, 32);
+        assert!(
+            (light >> 4) < 15,
+            "water should attenuate skylight, got {}",
+            light >> 4
+        );
+    }
+
+    #[test]
+    fn light_probe_near_torch_is_lit() {
+        let mut terrain = crafted_light_terrain();
+        let voxels = terrain.chunk_voxels(0, 0);
+        for x in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                for y in voxels::WORLD_FLOOR..=20 {
+                    voxels.set(x, y, z, material::Material::Stone as u8);
+                }
+            }
+        }
+        // Carve a buried room and put a torch in it.
+        for x in 8..14 {
+            for z in 8..14 {
+                for y in 10..13 {
+                    voxels.set(x, y, z, voxels::AIR);
+                }
+            }
+        }
+        voxels.set(10, 10, 10, material::Material::Torch as u8);
+        let light = terrain.light_probe(11, 10, 10);
+        assert!(light & 0xF > 0, "a torch should light nearby cells, got {}", light & 0xF);
     }
 
     /// No trees below sea level or in beach bands (consolidation Step 2.2 /

@@ -15,7 +15,6 @@ mod shadows;
 mod sky;
 
 use crate::game::{BlockHighlight, Game};
-use crate::terrain::light::FULL_SKY;
 use crate::terrain::material::{BlockClass, Material, ShadowPolicy, WIND_AMPLITUDE};
 use crate::terrain::mesh::Vertex;
 use crate::terrain::Terrain;
@@ -66,8 +65,11 @@ struct GpuPending {
 }
 
 impl Renderer {
-    /// Spawn a burst of break particles for a broken block.
-    pub fn spawn_break_particles(&mut self, x: i32, y: i32, z: i32, material: u32) {
+    /// Spawn a burst of break particles for a broken block. `light` is the
+    /// packed voxel light at the break position (from `Terrain::light_probe`),
+    /// so underground particles are dark and surface/torch-lit particles are
+    /// lit (consolidation Step 5.1 / finding d).
+    pub fn spawn_break_particles(&mut self, x: i32, y: i32, z: i32, material: u32, light: u32) {
         for index in 0..14 {
             if self.particles.len() >= MAX_PARTICLES {
                 break;
@@ -85,6 +87,7 @@ impl Renderer {
                 age: 0.0,
                 lifetime: 0.45 + (((hash >> 24) % 100) as f32) / 400.0,
                 material,
+                light,
             });
         }
     }
@@ -895,7 +898,7 @@ impl Renderer {
                             [0.0, 1.0, 0.0],
                             uv[i],
                             particle.material,
-                            FULL_SKY as u32,
+                            particle.light,
                             3.0,
                         ));
                     }
@@ -1105,6 +1108,7 @@ struct Particle {
     age: f32,
     lifetime: f32,
     material: u32,
+    light: u32,
 }
 
 const MAX_PARTICLES: usize = 512;
