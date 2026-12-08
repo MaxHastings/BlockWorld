@@ -47,9 +47,7 @@ Known limitations: light is computed over a five-chunk window, so sources two or
 
 - `src/` contains the Rust game, terrain generator, wgpu renderer, and WGSL shaders. `render/scene.wgsl` shares sky color and lighting data between the terrain and sky shaders.
 - `res/blocks/` holds the block and plant textures embedded by the Rust game.
-- `res/textures.png` is retained for the earlier Java implementation.
 - `Cargo.toml` declares the Rust dependencies.
 - `REFACTORING.md` records the architecture review and completed refactoring plan.
-- `src/Blockworld/`, `pom.xml`, and `run-blockworld.command` retain the earlier Java implementation for reference. The Rust executable is the current game.
 
 The Rust renderer has a 600-second sunrise-to-sunrise cycle. The sun stays above the horizon for 300 seconds, with warm sunrise and sunset, a clear daytime sky, and a moonlit blue night with stars. Directional shadows are rendered from terrain and spruce-tree geometry into two stabilized depth-map regions; alpha-tested leaves use the same cutoff in both passes. Ground plants sway but do not cast shadows. Block textures use per-material mipmaps to reduce distant shimmer while keeping nearest-filtered magnification crisp. Shadow range is bounded and fades toward the horizon and outer region. Moonlight lights terrain without casting shadows. See [SHADOWS.md](SHADOWS.md) for the renderer design and its tradeoffs.

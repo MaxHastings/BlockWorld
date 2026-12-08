@@ -912,3 +912,12 @@ AO darkness, steep-slope bounce, `FLOOR_LEVEL` exact value, biome balance.
     `STEP_EPSILON` (1e-3) is a numerical tolerance, not a feel constant (DECISIONS
     #20). No new dependencies (the voxel worker uses `std::thread` + `mpsc`, already
     used by the mesher worker).
+- Cleanup (Dec 2026): **Step 3 completed** — owner sign-off received; the owner-
+  gated Java deletion executed. Removed `src/Blockworld/` (14 Java files + 2 WGSL
+  shaders), `pom.xml`, `run-blockworld.command`, and `res/textures.png` (all
+  tracked, recoverable from history; verified nothing in the Rust tree or examples
+  referenced `res/textures.png` first). README project-layout updated; DECISIONS.md
+  records the resolution (#24). The stale `SPEC_SHEET.md` was preserved in history
+  in a dedicated commit, then removed per owner cleanup. `cargo build --release`
+  warning-free (third-party `block` future-incompat notice exempt); `cargo test
+  --release` green (140 passed, 2 ignored); examples build clean.

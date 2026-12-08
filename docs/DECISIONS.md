@@ -171,3 +171,14 @@ below is recorded here and can be vetoed at any time.
     gated on an H-task `--profile` GPU-frame measurement the executor cannot
     perform headlessly. Not started (no speculative optimization — risking the thin
     mesher budget). Flagged for the orchestrator/owner to measure and decide.
+
+24. **Java implementation deleted (MASTER_PLAN Step 3) — resolves #22.** The owner
+    signed off on the retention gate; the pre-rebuild Java implementation
+    (`src/Blockworld/`, `pom.xml`, `run-blockworld.command`, `res/textures.png`)
+    is deleted. All four were tracked, so they survive in git history. Pre-delete
+    verification: nothing in the Rust codebase or examples references
+    `res/textures.png`; `res/blocks/` is still embedded by `terrain/material.rs`
+    and stays. README project-layout bullets updated accordingly. The stale
+    `SPEC_SHEET.md` (untracked, non-existent `BlockStorage`/`ChunkBlocks`
+    architecture) was preserved in history in its own commit, then removed —
+    recoverable via `git show`.
