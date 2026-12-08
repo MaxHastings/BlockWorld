@@ -184,19 +184,28 @@ impl Terrain {
     /// Get or generate voxel data for a chunk, replaying any player edits.
     pub fn chunk_voxels(&mut self, chunk_x: i32, chunk_z: i32) -> &mut voxels::ChunkVoxels {
         if !self.voxels.contains_key(&(chunk_x, chunk_z)) {
-            let mut voxels = voxels::generate_chunk(self, chunk_x, chunk_z);
-            let origin_x = chunk_x * CHUNK_SIZE;
-            let origin_z = chunk_z * CHUNK_SIZE;
-            for (&(wx, wy, wz), &material) in &self.edits {
-                let lx = wx - origin_x;
-                let lz = wz - origin_z;
-                if (0..CHUNK_SIZE).contains(&lx) && (0..CHUNK_SIZE).contains(&lz) {
-                    voxels.set(lx, wy, lz, material);
-                }
-            }
-            self.voxels.insert((chunk_x, chunk_z), voxels);
+            let voxels = voxels::generate_chunk(self, chunk_x, chunk_z);
+            self.insert_generated(chunk_x, chunk_z, voxels);
         }
         self.voxels.get_mut(&(chunk_x, chunk_z)).unwrap()
+    }
+
+    /// Insert a freshly generated (clean) chunk into the cache, replaying the
+    /// entire edit map onto it first. The voxel worker generates clean voxels
+    /// — no edits travel to it — so replay happens here at insert; replaying
+    /// the whole map is idempotent and cheap, and an edit made while the chunk
+    /// was generating is never lost (master plan Step 1).
+    pub fn insert_generated(&mut self, chunk_x: i32, chunk_z: i32, mut chunk: voxels::ChunkVoxels) {
+        let origin_x = chunk_x * CHUNK_SIZE;
+        let origin_z = chunk_z * CHUNK_SIZE;
+        for (&(wx, wy, wz), &material) in &self.edits {
+            let lx = wx - origin_x;
+            let lz = wz - origin_z;
+            if (0..CHUNK_SIZE).contains(&lx) && (0..CHUNK_SIZE).contains(&lz) {
+                chunk.set(lx, wy, lz, material);
+            }
+        }
+        self.voxels.insert((chunk_x, chunk_z), chunk);
     }
 
     /// Get immutable reference to chunk voxels (does not generate).
@@ -330,21 +339,13 @@ impl Terrain {
             }
             return voxels::WORLD_FLOOR as f32;
         }
-        // Ungenerated chunk: fall back to the heightmap column top.
-        (self.height_at(wx, wz) + 1) as f32
-    }
-
-    /// Generate voxel chunks around a world position so nearby collision and
-    /// raycasts never hit an ungenerated fallback.
-    pub fn ensure_area_around(&mut self, x: f32, z: f32, radius: i32) {
-        let center_x = x.floor() as i32;
-        let center_z = z.floor() as i32;
-        let (cx, cz) = (center_x.div_euclid(CHUNK_SIZE), center_z.div_euclid(CHUNK_SIZE));
-        for dx in -radius..=radius {
-            for dz in -radius..=radius {
-                self.chunk_voxels(cx + dx, cz + dz);
-            }
-        }
+        // Ungenerated chunk: fall back to the heightmap column top, foot-aware.
+        // Never return a support more than one step above the feet, so a player
+        // below the surface (cave or dug shaft while the chunk is still
+        // generating) steps up gradually instead of being clamped up to the
+        // surface (master plan Step 1 / finding D1).
+        let surface = (self.height_at(wx, wz) + 1) as f32;
+        surface.min(feet_y + max_step_height)
     }
 
     /// Drop cached voxel chunks more than `radius` chunks away from

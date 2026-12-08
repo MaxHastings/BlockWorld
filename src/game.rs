@@ -4,6 +4,7 @@ use glam::Vec3;
 use winit::keyboard::KeyCode;
 
 use crate::terrain::{voxels, Terrain, CHUNK_SIZE};
+use crate::voxel_stream::VoxelStream;
 
 pub mod highlight;
 pub use highlight::BlockHighlight;
@@ -39,6 +40,7 @@ pub struct Game {
     pub selected_material: u32,
     vertical_velocity: f32,
     grounded: bool,
+    voxel_stream: VoxelStream,
 }
 
 impl Game {
@@ -66,6 +68,7 @@ impl Game {
             selected_material: 3, // Default to stone
             vertical_velocity: 0.0,
             grounded: false,
+            voxel_stream: VoxelStream::new(),
         }
     }
 
@@ -142,9 +145,14 @@ impl Game {
             self.sky_seconds += seconds.max(0.0);
         }
         let dt = seconds.min(0.05);
-        // Keep voxel data around the player generated so collision and
-        // raycasts reflect edits (and never fall through ungenerated chunks).
-        self.terrain.ensure_area_around(self.position.x, self.position.z, 1);
+        // Voxel streaming replaces the synchronous ensure_area_around (master
+        // plan Step 1): drain completed chunks — the edit map is replayed at
+        // insert — then request the nearest missing chunk of the radius-1
+        // physics window. Physics falls back to the heightmap for chunks not
+        // yet generated (foot-aware in walk_support, never lifting more than a
+        // step), so the worker never stalls the main thread.
+        self.voxel_stream.drain(&mut self.terrain);
+        self.voxel_stream.request(&self.terrain, self.position.x, self.position.z);
         // Evict voxel chunks far from the player so the main-thread cache stays
         // bounded as the player explores instead of growing without limit.
         // Collision (PLAYER_RADIUS 0.28) and raycasts (reach 5.0) only ever
@@ -401,6 +409,8 @@ impl Game {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
     use crate::terrain::material::Material;
 
@@ -1042,6 +1052,303 @@ mod tests {
                 && game.vertical_velocity <= SWIM_VELOCITY + 0.001,
             "in-water velocity should stay within the swim clamps; got {}",
             game.vertical_velocity
+        );
+    }
+
+    // --- Async voxel streaming (master plan Step 1 / finding D1) ---
+
+    const SIM_DT: f32 = 1.0 / 60.0;
+    /// Float tolerance on the per-frame rise bound: a one-step lift is exact
+    /// in the physics, and f32 rounding of the snap can exceed it by ~1 ulp.
+    /// (After Step 2a the bound becomes MAX_STEP_HEIGHT + STEP_EPSILON.)
+    const RISE_TOLERANCE: f32 = 1e-3;
+
+    /// Drives `Game::update` at 60 fps from a cold cache across ≥3 chunk
+    /// boundaries at the given speed, flying horizontally at constant y (no
+    /// collision, no legitimate ascent — the upward bound stays honest).
+    /// Returns (max update-frame ms after warm-up, max per-frame upward rise,
+    /// boundary crossings).
+    fn flight_stall_sim(speed: f32) -> (f32, f32, u32) {
+        let mut game = Game::with_seed(42);
+        game.position = Vec3::new(0.0, 200.0, 0.0);
+        let mut max_frame = 0.0_f32;
+        let mut max_rise = 0.0_f32;
+        let mut prev_y = game.position.y;
+        let mut crossings = 0_u32;
+        let mut last_chunk = 0_i32;
+        let frames = ((256.0 / speed) / SIM_DT).ceil() as u32 + 60;
+        for frame in 0..frames {
+            game.position.x += speed * SIM_DT;
+            let started = Instant::now();
+            game.update(SIM_DT);
+            let frame_ms = started.elapsed().as_secs_f64() as f32 * 1000.0;
+            let rise = game.position.y - prev_y;
+            prev_y = game.position.y;
+            let chunk = (game.position.x.floor() as i32).div_euclid(CHUNK_SIZE);
+            if chunk != last_chunk {
+                crossings += 1;
+                last_chunk = chunk;
+            }
+            if frame >= 10 {
+                max_frame = max_frame.max(frame_ms);
+                max_rise = max_rise.max(rise);
+            }
+        }
+        (max_frame, max_rise, crossings)
+    }
+
+    #[test]
+    fn movement_sim_stall_budget_is_met_at_all_three_speeds() {
+        // Master plan Step 1 acceptance 1 + 3. D1: the synchronous generator
+        // froze 63-80 ms per crossing and 161-178 ms at cold spawn. Streaming
+        // moves generation off-thread; the main-thread update frame must stay
+        // ≤ 10 ms at the walk (4 m/s driven), flight (20 m/s), and shift-flight
+        // (200 m/s) regimes, and never clamp upward beyond one step — a
+        // constant-y flight only rises via a fallback clamp, which would be an
+        // order of magnitude over the bound.
+        for &(label, speed) in &[("walk", 4.0), ("flight", 20.0), ("shift-flight", 200.0)] {
+            let (max_frame, max_rise, crossings) = flight_stall_sim(speed);
+            assert!(
+                crossings >= 3,
+                "{label}: sim should cross ≥3 chunk boundaries; got {crossings}"
+            );
+            println!(
+                "{label} sim ({speed} m/s): {crossings} crossings, max update frame {max_frame:.2} ms, max rise {max_rise:.4}"
+            );
+            assert!(
+                max_frame <= 10.0,
+                "{label}: max update frame {max_frame:.2} ms exceeds the 10 ms budget"
+            );
+            assert!(
+                max_rise <= MAX_STEP_HEIGHT + RISE_TOLERANCE,
+                "{label}: clamped upward by {max_rise:.4} (> MAX_STEP_HEIGHT)"
+            );
+        }
+    }
+
+    #[test]
+    fn walking_sim_never_falls_through_and_never_clamps_upward() {
+        // Master plan Step 1 acceptance 2 + 3 (walk-mode): on real terrain,
+        // at every frame the feet stay at or above walk_support (never below
+        // the world floor, never through bedrock), and the upward rise never
+        // exceeds one step. The sim runs fast-forwarded, so it exercises both
+        // regimes: the heightmap fallback for chunks the worker has not yet
+        // produced, and real voxels once they arrive.
+        let mut game = Game::with_seed(42);
+        game.walking = true;
+        game.yaw = 90.0; // walk +x
+        game.keys.insert(KeyCode::KeyW);
+        let mut prev_y = game.position.y;
+        let mut max_rise = 0.0_f32;
+        for frame in 0..2000 {
+            let feet_prev = game.position.y - EYE_HEIGHT;
+            game.update(SIM_DT);
+            let support =
+                game.terrain.walk_support(game.position.x, game.position.z, feet_prev, MAX_STEP_HEIGHT);
+            assert!(
+                game.position.y + 0.001 >= support + EYE_HEIGHT,
+                "frame {frame}: feet fell through the support at ({:.1}, {:.1}); y={} support={}",
+                game.position.x,
+                game.position.z,
+                game.position.y,
+                support
+            );
+            let rise = game.position.y - prev_y;
+            prev_y = game.position.y;
+            assert!(
+                rise <= MAX_STEP_HEIGHT + RISE_TOLERANCE,
+                "frame {frame}: clamped upward by {rise:.4} (> MAX_STEP_HEIGHT)"
+            );
+            max_rise = max_rise.max(rise);
+        }
+        // Progress is not asserted: a tree trunk or 2-block ledge is a
+        // legitimate block (master plan Step 1 criterion 2), not a failure.
+        println!(
+            "walk sim: max rise {max_rise:.4}; walked {:.1} blocks; chunk (0,0) generated: {}; ended at ({:.1}, {:.1}, {:.1})",
+            game.position.x,
+            game.terrain.get_voxels(0, 0).is_some(),
+            game.position.x,
+            game.position.y,
+            game.position.z
+        );
+    }
+
+    #[test]
+    fn shaft_descent_from_cold_cache_never_clamps_to_the_surface() {
+        // Master plan Step 1 acceptance 3 (cave/shaft case): from a cold
+        // cache the player stands below the surface inside a dug shaft while
+        // the chunk is still ungenerated. The foot-aware fallback must lift at
+        // most one step per frame — never clamp the player up to the surface.
+        // Pre-fix (unconditional surface fallback) the first frame clamps the
+        // player up by the full depth.
+        let mut game = Game::with_seed(42);
+        let height = game.terrain.height_at(0, 0);
+        // Dig a 6-cell shaft at (0, 0); the chunk is ungenerated, so the edit
+        // map is the source of truth until the worker's chunk arrives.
+        for y in (height - 5)..=height {
+            game.terrain.set_voxel(0, y, 0, voxels::AIR);
+        }
+        game.walking = true;
+        // Feet 4 blocks below the surface, inside the dug shaft.
+        game.position = Vec3::new(0.5, (height - 4) as f32 + EYE_HEIGHT, 0.5);
+        let mut prev_y = game.position.y;
+        let mut max_rise = 0.0_f32;
+        // The loop runs faster than real time and the worker needs ~21 ms of
+        // wall time per chunk, so sleep periodically to give it room; a bare
+        // spin can outrun generation. Generous frame cap keeps it bounded.
+        let mut frame = 0_u64;
+        loop {
+            game.update(SIM_DT);
+            let rise = game.position.y - prev_y;
+            prev_y = game.position.y;
+            assert!(
+                rise <= MAX_STEP_HEIGHT + RISE_TOLERANCE,
+                "frame {frame}: clamped upward by {rise:.4} — the heightmap fallback must not teleport to the surface"
+            );
+            max_rise = max_rise.max(rise);
+            if game.terrain.get_voxels(0, 0).is_some() && game.grounded {
+                break;
+            }
+            frame += 1;
+            assert!(frame < 2_000_000, "the player never landed in the shaft");
+            if frame % 10_000 == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        assert!(
+            game.terrain.get_voxels(0, 0).is_some(),
+            "the worker should generate the player's chunk"
+        );
+        assert!(
+            game.grounded,
+            "the player should land in the shaft; y={}",
+            game.position.y
+        );
+        assert!(
+            game.position.y <= (height + 1) as f32 + EYE_HEIGHT + 0.001,
+            "the player must end at or below the surface, not clamped above it; y={}",
+            game.position.y
+        );
+        println!(
+            "shaft sim: max rise {max_rise:.4}; landed at y={:.2} (surface {})",
+            game.position.y,
+            height + 1
+        );
+    }
+
+    #[test]
+    fn an_edit_made_while_a_chunk_is_ungenerated_reaches_physics() {
+        // Master plan Step 1 acceptance 4: dig while the chunk is ungenerated
+        // (mid-flight); is_solid sees it immediately via the edit map, and
+        // walk_support must reflect it within ≤2 frames of the chunk insert —
+        // the whole edit map is replayed at insert, so the dig is never lost.
+        let mut game = Game::with_seed(42);
+        game.walking = true;
+        let surface = game.terrain.height_at(0, 0) + 1; // heightmap feet level
+        game.position = Vec3::new(0.5, surface as f32 + EYE_HEIGHT, 0.5);
+        // Dig the surface block of the player's column while chunk (0, 0) is
+        // still ungenerated.
+        game.terrain.set_voxel(0, surface - 1, 0, voxels::AIR);
+        assert!(
+            !game.terrain.is_solid(0, surface - 1, 0),
+            "is_solid must see the edit immediately via the edit map"
+        );
+
+        let mut inserted_frame = None;
+        let mut reflected_frame = None;
+        let mut frame = 0_u64;
+        loop {
+            game.update(SIM_DT);
+            if game.terrain.get_voxels(0, 0).is_some() && inserted_frame.is_none() {
+                inserted_frame = Some(frame);
+            }
+            if inserted_frame.is_some() && reflected_frame.is_none() {
+                // Probe walk_support from just above the dug cell (feet
+                // surface - 0.6, so the scan start reaches the dug level):
+                // with the dig replayed the support is the solid under the
+                // dig (surface - 1); a lost dig would still report the
+                // full surface.
+                let probe_feet = surface as f32 - 0.6;
+                let support = game.terrain.walk_support(0.5, 0.5, probe_feet, MAX_STEP_HEIGHT);
+                if support <= (surface - 1) as f32 + 1e-3 {
+                    reflected_frame = Some(frame);
+                    break;
+                }
+            }
+            frame += 1;
+            assert!(frame < 2_000_000, "the chunk never arrived");
+            if frame % 10_000 == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        let inserted = inserted_frame.expect("the worker should generate chunk (0, 0)");
+        let reflected = reflected_frame.expect("walk_support must reflect the dig after insert");
+        assert!(
+            reflected <= inserted + 2,
+            "dig reached physics {} frames after insert (budget ≤2)",
+            reflected - inserted
+        );
+        assert_eq!(
+            game.terrain.voxel_at(0, surface - 1, 0),
+            voxels::AIR,
+            "the dig made while ungenerated must survive into the generated chunk"
+        );
+        println!(
+            "edit sim: inserted at frame {inserted}, reflected at frame {reflected} (≤2-frame budget)"
+        );
+    }
+
+    #[test]
+    fn paced_flight_sim_keeps_frames_cheap_while_the_worker_inserts() {
+        // Real-time-paced shift-flight: proves the main-thread insert path
+        // (drain → edit replay → cache) stays ≤ 10 ms while the worker is
+        // actually producing chunks — the fast-forward sims can outrun the
+        // worker, this one cannot.
+        let mut game = Game::with_seed(2644525440);
+        game.position = Vec3::new(0.0, 200.0, 0.0);
+        let speed = 200.0;
+        let mut max_frame = 0.0_f32;
+        let mut crossings = 0_u32;
+        let mut last_chunk = 0_i32;
+        let mut inserts = 0_u32;
+        let frames = ((256.0 / speed) / SIM_DT).ceil() as u32 + 20;
+        let wall_started = Instant::now();
+        for _ in 0..frames {
+            game.position.x += speed * SIM_DT;
+            let started = Instant::now();
+            game.update(SIM_DT);
+            max_frame = max_frame.max(started.elapsed().as_secs_f64() as f32 * 1000.0);
+            let chunk = (game.position.x.floor() as i32).div_euclid(CHUNK_SIZE);
+            if chunk != last_chunk {
+                crossings += 1;
+                last_chunk = chunk;
+            }
+            // Count chunks the worker produced into the radius-2 cache.
+            let px = game.position.x.floor() as i32;
+            let pz = game.position.z.floor() as i32;
+            let (pcx, pcz) = (px.div_euclid(CHUNK_SIZE), pz.div_euclid(CHUNK_SIZE));
+            let resident = (-2..=2)
+                .flat_map(|dx| (-2..=2).map(move |dz| (pcx + dx, pcz + dz)))
+                .filter(|coordinate| game.terrain.get_voxels(coordinate.0, coordinate.1).is_some())
+                .count() as u32;
+            inserts = inserts.max(resident);
+            // Pace to 60 fps wall time. Spin (not sleep): sleep overshoots
+            // badly on loaded machines, and the spin self-corrects — once the
+            // deadline passes, the next frame starts immediately.
+            let deadline = started + std::time::Duration::from_secs_f64(SIM_DT as f64);
+            while Instant::now() < deadline {
+                std::hint::spin_loop();
+            }
+        }
+        println!(
+            "paced shift-flight: {frames} frames in {:.1} ms wall, {crossings} crossings, {inserts} resident chunks, max update frame {max_frame:.2} ms",
+            wall_started.elapsed().as_secs_f64() * 1000.0
+        );
+        assert!(crossings >= 3, "need ≥3 boundary crossings; got {crossings}");
+        assert!(inserts >= 3, "the worker should be producing chunks; got {inserts}");
+        assert!(
+            max_frame <= 10.0,
+            "max update frame {max_frame:.2} ms exceeds the 10 ms budget"
         );
     }
 }

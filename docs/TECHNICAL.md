@@ -55,3 +55,21 @@ must satisfy. Companion to `PRODUCT.md` (what/why) and `docs/ARCHITECTURE.md`
 - `cargo run --release [-- --windowed --seed N --profile --viewpoint FILE]`
 - `cargo run --release --example material_map -- SEED X Z SIZE OUT.png` for
   top-down terrain/biome verification
+
+## Change log
+
+- Dec 2026 (MASTER_PLAN Step 1): voxel generation moved off the main thread.
+  `Game::update` no longer generates the radius-1 window synchronously (the
+  measured 63–80 ms hitch per chunk-boundary crossing and 161–178 ms cold spawn
+  are gone); a dedicated duplicating worker (`src/voxel_stream.rs`, mirroring
+  the mesher worker) generates one chunk at a time, nearest-first, and the main
+  thread drains results non-blockingly with `try_recv`, replaying the edit map
+  at insert. Generation CPU is now ~2x total — the second core carries
+  ~16.6 ms/chunk of generation (measured at the owner's seed 2644525440; the
+  plan estimated ~21 ms) — bounded and multi-core-safe. Both workers stay
+  under the 110 ms/chunk budget: mesher ~105.9 ms, voxel worker ~16.6 ms. The
+  main-thread boundary-hitch budget above is now met with large headroom:
+  movement-sim proxy shows ≤0.1 ms max update frame across ≥3 crossings at
+  walk/flight/shift-flight. Physics keeps the heightmap fallbacks for
+  ungenerated chunks, now foot-aware in `walk_support` (never lifts more than
+  one step, so no teleport to the surface).

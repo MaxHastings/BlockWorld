@@ -2,6 +2,7 @@ mod game;
 mod render;
 mod terrain;
 mod viewpoint;
+mod voxel_stream;
 mod world;
 
 use std::path::{Path, PathBuf};
