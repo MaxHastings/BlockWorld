@@ -570,6 +570,37 @@ mod tests {
     }
 
     #[test]
+    fn ore_bands_hold_and_coal_generates() {
+        let mut terrain = Terrain::with_seed(42);
+        let coal_id = crate::terrain::material::Material::CoalOre as u8;
+        let iron_id = crate::terrain::material::Material::IronOre as u8;
+        let diamond_id = crate::terrain::material::Material::DiamondOre as u8;
+        let mut coal = 0_u32;
+        for cx in -1..=1 {
+            for cz in -1..=1 {
+                terrain.chunk_voxels(cx, cz);
+                let voxels = terrain.get_voxels(cx, cz).unwrap();
+                for x in 0..CHUNK_SIZE {
+                    for z in 0..CHUNK_SIZE {
+                        for y in voxels::WORLD_FLOOR..voxels::WORLD_CEIL {
+                            let found = voxels.get(x, y, z);
+                            if found == coal_id {
+                                coal += 1;
+                                assert!(y >= voxels::WORLD_FLOOR && y <= SEA_LEVEL + 24);
+                            } else if found == iron_id {
+                                assert!(y <= SEA_LEVEL);
+                            } else if found == diamond_id {
+                                assert!(y >= voxels::WORLD_FLOOR && y <= SEA_LEVEL - 112);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(coal > 0, "seed 42 should generate coal in the shallow bands");
+    }
+
+    #[test]
     fn water_is_not_solid() {
         let mut terrain = Terrain::with_seed(42);
         terrain.chunk_voxels(0, 0);

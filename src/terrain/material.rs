@@ -26,6 +26,11 @@ pub enum Material {
     BirchLogTop,
     Water,
     Torch,
+    CoalOre,
+    IronOre,
+    GoldOre,
+    LapisOre,
+    DiamondOre,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,7 +58,7 @@ pub enum BlockClass {
 pub const WIND_AMPLITUDE: [f32; 2] = [0.045, 0.025];
 
 impl Material {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 30] = [
         Self::GrassTop,
         Self::GrassSide,
         Self::Dirt,
@@ -79,6 +84,11 @@ impl Material {
         Self::BirchLogTop,
         Self::Water,
         Self::Torch,
+        Self::CoalOre,
+        Self::IronOre,
+        Self::GoldOre,
+        Self::LapisOre,
+        Self::DiamondOre,
     ];
 
     pub fn class(self) -> BlockClass {
@@ -140,6 +150,11 @@ impl Material {
             22 => Self::BirchLogTop,
             23 => Self::Water,
             24 => Self::Torch,
+            25 => Self::CoalOre,
+            26 => Self::IronOre,
+            27 => Self::GoldOre,
+            28 => Self::LapisOre,
+            29 => Self::DiamondOre,
             _ => Self::Stone,
         }
     }
@@ -147,7 +162,7 @@ impl Material {
 
 // Layer order matches Material. Keep the supplied images intact: the GPU
 // texture array selects a face without baking a new atlas or tinting dirt.
-pub const TEXTURES: [&[u8]; 25] = [
+pub const TEXTURES: [&[u8]; 30] = [
     include_bytes!("../../res/blocks/grass_carried.png"),
     include_bytes!("../../res/blocks/grass_side_carried.png"),
     include_bytes!("../../res/blocks/dirt.png"),
@@ -173,6 +188,11 @@ pub const TEXTURES: [&[u8]; 25] = [
     include_bytes!("../../res/blocks/log_birch_top.png"),
     include_bytes!("../../res/blocks/water.png"),
     include_bytes!("../../res/blocks/torch.png"),
+    include_bytes!("../../res/blocks/coal_ore.png"),
+    include_bytes!("../../res/blocks/iron_ore.png"),
+    include_bytes!("../../res/blocks/gold_ore.png"),
+    include_bytes!("../../res/blocks/lapis_ore.png"),
+    include_bytes!("../../res/blocks/diamond_ore.png"),
 ];
 
 #[cfg(test)]

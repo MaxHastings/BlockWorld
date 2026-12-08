@@ -157,6 +157,7 @@ pub fn generate_chunk(terrain: &Terrain, chunk_x: i32, chunk_z: i32) -> ChunkVox
         }
     }
     carve_caves(&mut voxels, terrain, chunk_x, chunk_z, &heights);
+    place_ores(&mut voxels, terrain, chunk_x, chunk_z);
     super::trees::stamp_trees(terrain, &mut voxels, chunk_x, chunk_z);
     fill_water(&mut voxels, &heights);
 
@@ -363,6 +364,75 @@ fn trilinear(
     let y0 = x0 + (x1 - x0) * fy;
     let y1 = x2 + (x3 - x2) * fy;
     y0 + (y1 - y0) * fz
+}
+
+/// Depth bands and blob statistics per ore: (material, band_lo, band_hi,
+/// blobs, blob_span, radius, radius_span). Bands follow GEN_NOTES §6 mapped
+/// to our Y range with SEA_LEVEL = 0.
+const ORE_TABLE: [(u8, i32, i32, u32, u32, u32, u32); 5] = [
+    (Material::CoalOre as u8, -128, SEA_LEVEL + 24, 8, 7, 3, 3),
+    (Material::IronOre as u8, -128, SEA_LEVEL, 5, 5, 2, 3),
+    (Material::GoldOre as u8, -128, SEA_LEVEL - 24, 2, 4, 2, 2),
+    (Material::LapisOre as u8, -128, SEA_LEVEL - 48, 1, 4, 1, 3),
+    (Material::DiamondOre as u8, -128, SEA_LEVEL - 112, 1, 4, 1, 2),
+];
+
+fn ore_mix(base: u32, ore: u32, blob: u32) -> u32 {
+    let mut z =
+        base.wrapping_mul(0x9E3779B1) ^ ore.wrapping_mul(0x85EBCA6B) ^ blob.wrapping_mul(0xC2B2AE35);
+    z ^= z >> 15;
+    z = z.wrapping_mul(0x2545F491);
+    z ^= z >> 13;
+    z
+}
+
+/// Depth-banded ore veins: deterministic hash-driven blobs replacing stone.
+fn place_ores(voxels: &mut ChunkVoxels, terrain: &Terrain, chunk_x: i32, chunk_z: i32) {
+    let base = terrain.detail_hash(chunk_x, chunk_z);
+    for (ore_index, &(material, band_lo, band_hi, blob_base, blob_span, radius_base, radius_span)) in
+        ORE_TABLE.iter().enumerate()
+    {
+        let blob_count = blob_base + ore_mix(base, ore_index as u32, 999) % blob_span;
+        for blob in 0..blob_count {
+            let h = ore_mix(base, ore_index as u32, blob);
+            let lx = (h % CHUNK_SIZE as u32) as i32;
+            let lz = ((h >> 8) % CHUNK_SIZE as u32) as i32;
+            let span = (band_hi - band_lo + 1) as u32;
+            let y = band_lo + ((h >> 16) % span) as i32;
+            let radius = radius_base + ore_mix(base, ore_index as u32, blob + 500) % radius_span;
+            place_blob(voxels, lx, y, lz, radius as i32, material, band_lo, band_hi);
+        }
+    }
+}
+
+fn place_blob(
+    voxels: &mut ChunkVoxels,
+    lx: i32,
+    y: i32,
+    lz: i32,
+    radius: i32,
+    material: u8,
+    band_lo: i32,
+    band_hi: i32,
+) {
+    let reach = radius as f32;
+    for dy in -radius..=radius {
+        let vy = y + dy;
+        if vy < band_lo || vy > band_hi {
+            continue;
+        }
+        for dx in -radius..=radius {
+            for dz in -radius..=radius {
+                if (dx * dx + dy * dy + dz * dz) as f32 > reach * reach {
+                    continue;
+                }
+                let current = voxels.get(lx + dx, vy, lz + dz);
+                if current == Material::Stone as u8 || current == Material::Andesite as u8 {
+                    voxels.set(lx + dx, vy, lz + dz, material);
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
