@@ -98,8 +98,13 @@ flagged risks and bugs had no ledger and died in prose — the N1/N2 lineage).
   note that `cargo fmt --all` reformatted it as an unavoidable side effect of
   the fmt cleanup — semantics-preserving, still untracked, not committed.
   Whoever adopts or deletes the probe must fix or remove the lint.
-  Disposition: **open**. Consequence: clippy exits 1 until the file is adopted
-  or removed; all tracked code is clippy-clean.
+  Disposition: **fixed(commit `680c571`)** — the probe is ADOPTED as a
+  permanent headless cave verification tool (design: `docs/design/cave-system.md`
+  S0/S1); the lint is fixed (`(WORLD_FLOOR..WORLD_CEIL).contains(&wy)` at
+  `Region::in_bounds`), the header reworded from "TEMPORARY … delete after
+  diagnosis", and clippy `--all-targets -D warnings` is fully green. The probe
+  was used for the cave-redesign diagnosis at seeds 2644525440/42/987654
+  (numbers in `docs/design/cave-system.md` §1).
 
 ### Accepted limitations
 

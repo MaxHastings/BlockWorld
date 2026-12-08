@@ -81,10 +81,11 @@ cargo test --release
 
 A handover with failing CI commands is not a handover — exceptions must be
 ledgered in `docs/BUGS.md` with an explicit reason and owner-visible note.
-Known state at this writing (Dec 2026): fmt green; clippy green on all tracked
-code except BUG-017 (four documented `#[allow]`s) and BUG-018 (untracked
-`examples/cave_probe.rs`, which keeps clippy exiting 1 until it is adopted or
-removed).
+Known state at this writing (Dec 2026): fmt green; clippy green on all
+targets — BUG-017 (four documented `#[allow]`s) remains the only ledgered
+exception, and BUG-018 is fixed (commit `680c571` adopted
+`examples/cave_probe.rs` as a permanent verification tool; its clippy error
+was fixed), so clippy exits 0 on `--all-targets`.
 
 ## Test categories
 
