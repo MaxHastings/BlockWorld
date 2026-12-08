@@ -171,8 +171,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
     let lit = albedo * (uniforms.ambient.rgb + sun + moon);
     let view_direction = normalize(input.relative_position);
-    let fog = sky_color(view_direction);
-    let visibility = 1.0 - smoothstep(260.0, 430.0, distance);
+    var fog = sky_color(view_direction);
+    var visibility = 1.0 - smoothstep(260.0, 430.0, distance);
+    if uniforms.camera_in_water.w > 0.5 {
+        fog = vec3<f32>(0.04, 0.16, 0.30);
+        visibility = min(visibility, 1.0 - smoothstep(6.0, 34.0, distance));
+    }
     // Liquid blocks render translucent; the water pipeline blends them.
     var alpha = texel.a;
     if MATERIAL_PROPERTIES[input.material].w != 0u {

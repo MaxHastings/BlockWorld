@@ -14,6 +14,10 @@ const PLAYER_RADIUS: f32 = 0.28;
 const MAX_STEP_HEIGHT: f32 = 1.0;
 const GRAVITY: f32 = 24.0;
 const JUMP_VELOCITY: f32 = 8.5;
+const WATER_GRAVITY: f32 = 5.0;
+const SWIM_VELOCITY: f32 = 4.0;
+const SINK_SPEED: f32 = 3.0;
+const SWIM_SPEED_FACTOR: f32 = 0.5;
 
 pub struct Game {
     pub terrain: Terrain,
@@ -147,11 +151,21 @@ impl Game {
         let right = Vec3::new(yaw.cos(), 0.0, yaw.sin());
 
         if self.walking {
+            let feet_y = self.position.y - EYE_HEIGHT;
+            let in_water = self.terrain.is_liquid(
+                self.position.x as i32,
+                feet_y as i32,
+                self.position.z as i32,
+            ) || self.terrain.is_liquid(
+                self.position.x as i32,
+                self.position.y as i32,
+                self.position.z as i32,
+            );
             let horizontal = (Vec3::new(forward.x, 0.0, forward.z) * forward_input
                 + right * strafe_input)
                 .normalize_or_zero();
-            let movement = horizontal * (4.0 * dt);
-            let feet_y = self.position.y - EYE_HEIGHT;
+            let speed_factor = if in_water { SWIM_SPEED_FACTOR } else { 1.0 };
+            let movement = horizontal * (4.0 * speed_factor * dt);
             if self.can_occupy(
                 self.position.x + movement.x,
                 self.position.z + movement.z,
@@ -168,7 +182,15 @@ impl Game {
                 }
             }
 
-            self.vertical_velocity -= GRAVITY * dt;
+            if in_water {
+                self.vertical_velocity -= WATER_GRAVITY * dt;
+                if self.keys.contains(&KeyCode::Space) {
+                    self.vertical_velocity = SWIM_VELOCITY;
+                }
+                self.vertical_velocity = self.vertical_velocity.clamp(-SINK_SPEED, SWIM_VELOCITY);
+            } else {
+                self.vertical_velocity -= GRAVITY * dt;
+            }
             self.position.y += self.vertical_velocity * dt;
             let floor = self.terrain.ground_surface(self.position.x, self.position.z) + EYE_HEIGHT;
             if self.position.y <= floor {
@@ -202,6 +224,15 @@ impl Game {
             }
         }
         true
+    }
+
+    /// Whether the camera is currently submerged.
+    pub fn camera_in_water(&self) -> bool {
+        self.terrain.is_liquid(
+            self.position.x as i32,
+            self.position.y as i32,
+            self.position.z as i32,
+        )
     }
 
     pub fn forward(&self) -> Vec3 {

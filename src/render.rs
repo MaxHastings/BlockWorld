@@ -608,6 +608,7 @@ impl Renderer {
             aspect,
             &caster_bounds,
             self.shadow_resident_radius,
+            game.camera_in_water(),
         );
         let draw_shadows = scene.shadows.shadow_strength > 0.0 && scene.shadows.distance > 0.0;
         let profile_shadow_gpu = profile_gpu && draw_shadows;

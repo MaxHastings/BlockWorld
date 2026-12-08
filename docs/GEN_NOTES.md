@@ -15,10 +15,9 @@ Legal: re-implement documented mechanics only; no Mojang code or assets.
 ## 1. World constants and sea level
 
 - Grid: 64×64 chunks, Y −128..176 (`WORLD_FLOOR=-128`, `WORLD_HEIGHT=304`).
-- Beta-era sea level: ~Y 64 in the 0–255 world **[community]**. Ours will be retuned:
-  constraint = ~20–30% ocean area, land median well above water.
-  Initial candidate: `SEA_LEVEL ≈ 16..32` with base heights retuned so the land median
-  sits ~50–70 above it **[proposed — tune in Phase 3, measure with material_map]**.
+- Beta-era sea level: ~Y 64 in the 0–255 world **[community]**. Ours: measured
+  histogram (seed 42, 360k columns) puts ~26.5% of terrain below Y 0 →
+  **`SEA_LEVEL = 0`** chosen; no base-height retuning needed (land median ~40).
 - Current elevations span −119..158; deep valleys become lakes/oceans once flooded —
   desirable, but distribution must be retuned (Phase 3) **[documented: ROADMAP Phase 3]**.
 
@@ -172,3 +171,5 @@ See `docs/research/03-codebase-audit.md` for the full memo. Top items:
   cancelled — research absorbed by the orchestrator via direct web search).
 - Dec 2026: beta-verification findings folded in (DECISIONS.md #10): feel target is
   post-1.8 classic, not literal 1.7.3; cave style kept as noise carving by decision.
+- Dec 2026: `SEA_LEVEL = 0` chosen from the elevation histogram (Phase 3 S1);
+  ~26.5% ocean at seed 42, no base-height retuning needed.

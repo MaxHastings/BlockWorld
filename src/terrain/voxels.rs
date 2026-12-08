@@ -3,7 +3,7 @@
 
 use super::map::Column;
 use super::material::{BlockClass, Material};
-use super::{Terrain, CHUNK_SIZE};
+use super::{Terrain, CHUNK_SIZE, SEA_LEVEL};
 
 /// Lowest world Y the voxel grid covers. Terrain generates down to -119,
 /// so the floor sits below that with margin.
@@ -61,6 +61,12 @@ impl ChunkVoxels {
         is_solid_id(self.get(x, y, z))
     }
 
+    /// Check if a position holds a liquid.
+    #[inline]
+    pub fn is_liquid(&self, x: i32, y: i32, z: i32) -> bool {
+        is_liquid_id(self.get(x, y, z))
+    }
+
     /// Raw voxel bytes for hashing (persistence will use this too).
     #[cfg(test)]
     pub fn as_bytes(&self) -> &[u8] {
@@ -79,6 +85,12 @@ pub fn is_solid_id(material: u8) -> bool {
     material != AIR && Material::from(material as u32).class() != BlockClass::Liquid
 }
 
+/// A material ID is a liquid (water).
+#[inline]
+pub fn is_liquid_id(material: u8) -> bool {
+    material != AIR && Material::from(material as u32).class() == BlockClass::Liquid
+}
+
 /// Generate voxel data for a chunk from terrain noise.
 ///
 /// Materials follow the same rules as the old heightmap mesher:
@@ -90,6 +102,7 @@ pub fn generate_chunk(terrain: &Terrain, chunk_x: i32, chunk_z: i32) -> ChunkVox
     use super::map::column_at;
 
     let mut voxels = ChunkVoxels::new();
+    let mut heights = [0_i32; (CHUNK_SIZE * CHUNK_SIZE) as usize];
     let origin_x = chunk_x * CHUNK_SIZE;
     let origin_z = chunk_z * CHUNK_SIZE;
 
@@ -98,10 +111,12 @@ pub fn generate_chunk(terrain: &Terrain, chunk_x: i32, chunk_z: i32) -> ChunkVox
             let wx = origin_x + x;
             let wz = origin_z + z;
             let column = column_at(terrain, wx, wz);
-            fill_column(&mut voxels, terrain, x, z, wx, wz, &column);
+            heights[(x * CHUNK_SIZE + z) as usize] =
+                fill_column(&mut voxels, terrain, x, z, wx, wz, &column);
         }
     }
     super::trees::stamp_trees(terrain, &mut voxels, chunk_x, chunk_z);
+    fill_water(&mut voxels, &heights);
 
     voxels
 }
@@ -114,7 +129,7 @@ fn fill_column(
     wx: i32,
     wz: i32,
     column: &Column,
-) {
+) -> i32 {
     use super::map::{Biome, Ground};
 
     let height = column.height.clamp(WORLD_FLOOR, WORLD_CEIL - 1);
@@ -124,12 +139,17 @@ fn fill_column(
         Ground::Rock { .. } => (0, true),
     };
     let desert = column.biome == Biome::Desert && !rock;
+    let beach = !rock
+        && !desert
+        && height >= SEA_LEVEL - 3
+        && height <= SEA_LEVEL + 2;
+    let sandy = desert || beach;
 
     for y in WORLD_FLOOR..=height {
         let material = if y == WORLD_FLOOR {
             Material::Stone as u8
         } else if y == height {
-            if desert {
+            if sandy {
                 Material::Sand as u8
             } else {
                 match column.ground {
@@ -145,7 +165,7 @@ fn fill_column(
                 }
             }
         } else if !rock && y > height - soil_depth {
-            if desert {
+            if sandy {
                 Material::Sand as u8
             } else {
                 Material::Dirt as u8
@@ -156,6 +176,28 @@ fn fill_column(
             Material::Stone as u8
         };
         voxels.set(x, y, z, material);
+    }
+    height
+}
+
+/// Fill every air cell at or below sea level so low terrain becomes ocean and
+/// lakes. Runs after tree stamping so trunks and canopies survive submersion.
+fn fill_water(
+    voxels: &mut ChunkVoxels,
+    heights: &[i32; (CHUNK_SIZE * CHUNK_SIZE) as usize],
+) {
+    for x in 0..CHUNK_SIZE {
+        for z in 0..CHUNK_SIZE {
+            let height = heights[(x * CHUNK_SIZE + z) as usize];
+            if height >= SEA_LEVEL {
+                continue;
+            }
+            for y in (height + 1)..=SEA_LEVEL {
+                if voxels.get(x, y, z) == AIR {
+                    voxels.set(x, y, z, Material::Water as u8);
+                }
+            }
+        }
     }
 }
 

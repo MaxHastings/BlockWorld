@@ -5,6 +5,8 @@ use noise::{NoiseFn, Perlin};
 
 pub const CHUNK_SIZE: i32 = 64;
 pub const VIEW_RADIUS: i32 = 6;
+/// Water surfaces here; terrain below it floods into oceans and lakes.
+pub const SEA_LEVEL: i32 = 0;
 #[path = "terrain/blocks.rs"]
 pub mod blocks;
 #[path = "terrain/map.rs"]
@@ -181,6 +183,20 @@ impl Terrain {
             voxels::is_solid_id(material)
         } else {
             wy >= voxels::WORLD_FLOOR && wy <= self.height_at(wx, wz)
+        }
+    }
+
+    /// Check if a world position holds a liquid.
+    pub fn is_liquid(&self, wx: i32, wy: i32, wz: i32) -> bool {
+        let (cx, cz) = (wx.div_euclid(CHUNK_SIZE), wz.div_euclid(CHUNK_SIZE));
+        let (lx, lz) = (wx.rem_euclid(CHUNK_SIZE), wz.rem_euclid(CHUNK_SIZE));
+
+        if let Some(voxels) = self.get_voxels(cx, cz) {
+            voxels.is_liquid(lx, wy, lz)
+        } else if let Some(&material) = self.edits.get(&(wx, wy, wz)) {
+            voxels::is_liquid_id(material)
+        } else {
+            false
         }
     }
 
@@ -368,6 +384,111 @@ mod tests {
             .flat_map(|(x, z)| (-48..=-36).map(move |y| (x, y, z)))
             .any(|(x, y, z)| north.get(x, y, z) == material::Material::SpruceLeaves as u8);
         assert!(crossing, "canopy should cross the chunk border");
+    }
+
+    #[test]
+    fn low_terrain_fills_with_water() {
+        let mut terrain = Terrain::with_seed(42);
+        let mut low = None;
+        'scan: for x in -100..100 {
+            for z in -100..100 {
+                if terrain.height_at(x, z) < -20 {
+                    low = Some((x, z));
+                    break 'scan;
+                }
+            }
+        }
+        let (lx, lz) = low.expect("seed 42 should have terrain below sea level");
+        let (cx, cz) = (lx.div_euclid(CHUNK_SIZE), lz.div_euclid(CHUNK_SIZE));
+        terrain.chunk_voxels(cx, cz);
+        let voxels = terrain.get_voxels(cx, cz).unwrap();
+        let (lxs, lzs) = (lx.rem_euclid(CHUNK_SIZE), lz.rem_euclid(CHUNK_SIZE));
+        let height = terrain.height_at(lx, lz);
+        assert_eq!(voxels.get(lxs, SEA_LEVEL, lzs), material::Material::Water as u8);
+        assert_eq!(voxels.get(lxs, height + 1, lzs), material::Material::Water as u8);
+    }
+
+    #[test]
+    fn high_terrain_stays_dry() {
+        let mut terrain = Terrain::with_seed(42);
+        let mut high = None;
+        'scan: for x in -100..100 {
+            for z in -100..100 {
+                if terrain.height_at(x, z) > 50 {
+                    high = Some((x, z));
+                    break 'scan;
+                }
+            }
+        }
+        let (hx, hz) = high.expect("seed 42 should have terrain above sea level");
+        let (cx, cz) = (hx.div_euclid(CHUNK_SIZE), hz.div_euclid(CHUNK_SIZE));
+        terrain.chunk_voxels(cx, cz);
+        let voxels = terrain.get_voxels(cx, cz).unwrap();
+        assert_ne!(
+            voxels.get(hx.rem_euclid(CHUNK_SIZE), SEA_LEVEL, hz.rem_euclid(CHUNK_SIZE)),
+            material::Material::Water as u8
+        );
+    }
+
+    #[test]
+    fn shores_are_sandy() {
+        let mut terrain = Terrain::with_seed(42);
+        let mut shore = None;
+        'scan: for x in -150..150 {
+            for z in -150..150 {
+                let column = map::column_at(&terrain, x, z);
+                if column.height >= SEA_LEVEL - 3
+                    && column.height <= SEA_LEVEL + 2
+                    && matches!(column.ground, map::Ground::Grass { .. })
+                {
+                    shore = Some((x, z));
+                    break 'scan;
+                }
+            }
+        }
+        let (sx, sz) = shore.expect("seed 42 should have a grassy shore near sea level");
+        let (cx, cz) = (sx.div_euclid(CHUNK_SIZE), sz.div_euclid(CHUNK_SIZE));
+        terrain.chunk_voxels(cx, cz);
+        let voxels = terrain.get_voxels(cx, cz).unwrap();
+        let height = terrain.height_at(sx, sz);
+        assert_eq!(
+            voxels.get(sx.rem_euclid(CHUNK_SIZE), height, sz.rem_euclid(CHUNK_SIZE)),
+            material::Material::Sand as u8
+        );
+    }
+
+    #[test]
+    fn liquid_queries() {
+        let mut terrain = Terrain::with_seed(42);
+        let mut low = None;
+        'scan: for x in -100..100 {
+            for z in -100..100 {
+                if terrain.height_at(x, z) < -20 {
+                    low = Some((x, z));
+                    break 'scan;
+                }
+            }
+        }
+        let (lx, lz) = low.expect("seed 42 should have terrain below sea level");
+        terrain.chunk_voxels(lx.div_euclid(CHUNK_SIZE), lz.div_euclid(CHUNK_SIZE));
+        assert!(terrain.is_liquid(lx, SEA_LEVEL, lz));
+        assert!(!terrain.is_liquid(lx, SEA_LEVEL + 10, lz));
+        assert!(!terrain.is_liquid(lx, terrain.height_at(lx, lz) - 1, lz));
+
+        let mut high = None;
+        'scan: for x in -100..100 {
+            for z in -100..100 {
+                if terrain.height_at(x, z) > 50 {
+                    high = Some((x, z));
+                    break 'scan;
+                }
+            }
+        }
+        let (hx, hz) = high.expect("seed 42 should have terrain above sea level");
+        terrain.chunk_voxels(hx.div_euclid(CHUNK_SIZE), hz.div_euclid(CHUNK_SIZE));
+        let above = terrain.height_at(hx, hz) + 1;
+        terrain.set_voxel(hx, above, hz, material::Material::Water as u8);
+        assert!(terrain.is_liquid(hx, above, hz));
     }
 
     #[test]

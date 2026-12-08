@@ -20,9 +20,10 @@ src/
   terrain/map.rs     column classifier (Ground, slope, soil depth)
   terrain/voxels.rs  ChunkVoxels: per-chunk u8 grid, Y -128..176
   terrain/voxel_mesh.rs  mesher: culling, world-space UVs, face materials
+  terrain/trees.rs       per-biome voxel tree stamping
   terrain/mesh.rs    Vertex/ChunkMesh, tree + plant geometry helpers
   terrain/blocks.rs  chunk coordinate helpers
-  terrain/material.rs Material enum + face/wind/alpha/shadow policy
+  terrain/material.rs Material enum + BlockClass registry (face/wind/alpha/shadow)
   viewpoint.rs       save/load camera+scene files
 ```
 
